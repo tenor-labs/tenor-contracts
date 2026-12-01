@@ -116,9 +116,12 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
             minFill = UtilsLib.zeroFloorSub(minFill, withdrawn);
         }
 
-        uint256 netCreditBefore = _netCredit(market, _MORPHO_MIDNIGHT.touchMarket(market));
+        bytes32 id = _MORPHO_MIDNIGHT.touchMarket(market);
+        (uint128 creditBefore, uint128 pendingFeeBefore,) =
+            _MORPHO_MIDNIGHT.updatePositionView(market, id, _midnightAdapter);
+        uint256 debtBefore = _MORPHO_MIDNIGHT.debt(id, _midnightAdapter);
         (totals, rawTotals) = _execute(params, actions, maxFill, minFill);
-        _checkNetRate(market, rateBounds, sell, netCreditBefore, rawTotals);
+        _checkNetRate(market, id, rateBounds, sell, creditBefore, pendingFeeBefore, debtBefore, rawTotals);
 
         totals[RouterLib.FILL_SELLER_ASSETS] += withdrawn;
         totals[RouterLib.FILL_UNITS] += withdrawn;
@@ -139,38 +142,44 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
         emit WithdrawnAtPar(_midnightAdapter, id, units);
     }
 
-    /// @dev Mirrors MidnightAdapter's buy and sale guardrails on the batch: net credit bought against buyer assets,
-    /// net credit sold against seller assets.
+    /// @dev Mirrors MidnightAdapter's buy and sale guardrails on the batch's taker fills: net credit bought against
+    /// buyer assets, net credit sold against seller assets.
+    /// @dev Net units come from the router's taker units with Midnight.take's fee formulas, not from the position,
+    /// which maker callbacks can move by filling the adapter's own offers mid-batch. Batch-level rounding is never
+    /// looser than Midnight's per-take rounding.
     function _checkNetRate(
         Market calldata market,
+        bytes32 id,
         NetRateBounds calldata rateBounds,
         bool sell,
-        uint256 netCreditBefore,
+        uint256 creditBefore,
+        uint256 pendingFeeBefore,
+        uint256 debtBefore,
         uint256[3] memory rawTotals
     ) internal view {
-        uint256 netCreditAfter = _netCredit(market, IdLib.toId(market));
+        uint256 units = rawTotals[RouterLib.FILL_UNITS];
         uint256 ttm = UtilsLib.zeroFloorSub(market.maturity, block.timestamp);
         if (sell) {
             if (rateBounds.maxNetSellRate == type(uint256).max) return;
-            uint256 sold = UtilsLib.zeroFloorSub(netCreditBefore, netCreditAfter);
+            uint256 creditDecrease = UtilsLib.min(units, creditBefore);
+            uint256 pendingFeeDecrease =
+                creditBefore > 0 ? UtilsLib.mulDivDown(pendingFeeBefore, creditDecrease, creditBefore) : 0;
+            uint256 sold = units - pendingFeeDecrease;
             uint256 assets = rawTotals[RouterLib.FILL_SELLER_ASSETS];
             if (assets < UtilsLib.mulDivUp(sold, WAD, WAD + rateBounds.maxNetSellRate * ttm)) {
                 revert NetRateOutOfBounds(sold, assets);
             }
         } else {
             if (rateBounds.minNetBuyRate == 0) return;
-            uint256 bought = UtilsLib.zeroFloorSub(netCreditAfter, netCreditBefore);
+            uint256 creditIncrease = UtilsLib.zeroFloorSub(units, debtBefore);
+            uint256 pendingFeeIncrease =
+                UtilsLib.mulDivUp(creditIncrease, _MORPHO_MIDNIGHT.continuousFee(id) * ttm, WAD);
+            uint256 bought = units - pendingFeeIncrease;
             uint256 assets = rawTotals[RouterLib.FILL_BUYER_ASSETS];
             if (bought < assets || (bought - assets) * WAD < rateBounds.minNetBuyRate * ttm * assets) {
                 revert NetRateOutOfBounds(bought, assets);
             }
         }
-    }
-
-    /// @dev The MidnightAdapter's credit net of its pending continuous fee, as the adapter values it.
-    function _netCredit(Market calldata market, bytes32 id) internal view returns (uint256) {
-        (uint128 credit, uint128 pendingFee,) = _MORPHO_MIDNIGHT.updatePositionView(market, id, _midnightAdapter);
-        return credit - pendingFee;
     }
 
     /// @dev `FILL_UNITS` resolves to the MidnightAdapter's debt on a buy batch, its up-to-date credit on a sell batch.
