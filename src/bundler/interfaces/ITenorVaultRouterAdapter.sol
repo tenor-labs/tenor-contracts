@@ -4,15 +4,7 @@ pragma solidity >=0.5.0;
 
 import {ExecuteParams, Action} from "../../router/TenorRouter.sol";
 import {ITenorRouter} from "../../router/interfaces/ITenorRouter.sol";
-
-/// @notice Batch net-rate bounds, in the units of the MidnightAdapter's `minNetBuyRate` and `maxNetSellRate`: a
-/// simple rate per second, WAD-scaled, on credit net of the pending continuous fee.
-/// @dev `minNetBuyRate` applies to a buy batch (0 disables), `maxNetSellRate` to a sell batch
-/// (`type(uint256).max` disables).
-struct NetRateBounds {
-    uint256 minNetBuyRate;
-    uint256 maxNetSellRate;
-}
+import {NetRateBounds} from "../../libraries/NetRateLib.sol";
 
 interface ITenorVaultRouterAdapter is ITenorRouter {
     // EVENTS

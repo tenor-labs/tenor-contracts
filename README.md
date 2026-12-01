@@ -225,7 +225,7 @@ Stateless, view-only contracts that cap `takeUnits` before dispatch. There is on
 - **Roles** - The vault's curator makes `TenorVaultRouterAdapter` an allocator. Each call then requires the bundle initiator to be an allocator of the `MidnightAdapter`'s parent vault (`NotAllocator`).
 - **Entry points** - `vaultExecute(midnightAdapter, params, rateBounds, actions)` and `vaultExecuteAndConsume`; the inherited `execute` reverts (`MidnightAdapterRequired`).
 - **Actions** - `takerCallback`, `receiverIfTakerIsSeller` and `feeAdjuster` must be zero (`UnsupportedActionField`): the `MidnightAdapter` is its own taker callback and receiver. `takerCallbackData` is forwarded to it: `abi.encode(fundingAdapter, data)` on buys, empty on sells.
-- **Net-rate bounds** - `NetRateBounds` bounds the batch in the units of the `MidnightAdapter`'s `minNetBuyRate` / `maxNetSellRate` (simple rate per second, WAD, on credit net of the pending continuous fee), checked with the adapter's own formulas on the batch's net credit change and asset totals (`NetRateOutOfBounds`). `minNetBuyRate = 0` and `maxNetSellRate = type(uint256).max` disable them.
+- **Net-rate bounds** - `NetRateBounds` bounds the batch in the units of the `MidnightAdapter`'s `minNetBuyRate` / `maxNetSellRate` (simple rate per second, WAD, on credit net of the pending continuous fee), checked with the adapter's own formulas on the batch's taker fills (`NetRateOutOfBounds`). `NetRateLib` derives net units from the router's taker units with `Midnight.take`'s fee formulas, never from a position delta that maker callbacks could move, and holds `NetRateBounds` for reuse by a future `TenorAdapter`. `minNetBuyRate = 0` and `maxNetSellRate = type(uint256).max` disable them.
 - **Sentinels** - Only `FILL_UNITS` resolves: to the `MidnightAdapter`'s credit on a sell batch, closing the position.
 - **Par withdrawal** - A sell batch first withdraws the `MidnightAdapter`'s repaid credit to the vault at one asset per unit (`vault.deallocate`), up to `maxFill`, and only sells the rest to offers. The withdrawal counts toward the fill, the totals and `vaultExecuteAndConsume`'s counter, not toward the net-rate bound, and emits `WithdrawnAtPar`.
 - **Consume** - `vaultExecuteAndConsume` writes the `MidnightAdapter`'s `consumed` counter through `MidnightAdapter.setConsumed`.
@@ -240,7 +240,7 @@ src/
 ├── callbacks/                       # Stateless take callbacks (10 types)
 ├── factories/                       # CREATE2 deployment factories
 ├── gates/                           # Access control gates
-├── libraries/                       # Shared libraries (CallbackLib, CollateralTransferLib, RouterLib, TakeMathLib, MidnightLib, etc.)
+├── libraries/                       # Shared libraries (CallbackLib, CollateralTransferLib, RouterLib, TakeMathLib, MidnightLib, NetRateLib, etc.)
 ├── oracles/                         # Oracle with validation
 ├── periphery/
 │   └── MidnightVaultExecutor.sol    # Vault share lifecycle management

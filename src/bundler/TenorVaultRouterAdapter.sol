@@ -6,13 +6,13 @@ import {CoreAdapter} from "@bundler3/adapters/CoreAdapter.sol";
 import {Market} from "@midnight/interfaces/IMidnight.sol";
 import {IdLib} from "@midnight/libraries/IdLib.sol";
 import {UtilsLib} from "@midnight/libraries/UtilsLib.sol";
-import {WAD} from "@midnight/libraries/ConstantsLib.sol";
 import {IVaultV2} from "@vault-v2/interfaces/IVaultV2.sol";
 import {TenorRouter, ExecuteParams, Action, MidnightTakeData} from "../router/TenorRouter.sol";
 import {ITenorRouter} from "../router/interfaces/ITenorRouter.sol";
 import {RouterLib} from "../libraries/RouterLib.sol";
+import {NetRateLib, NetRateBounds, PositionSnapshot} from "../libraries/NetRateLib.sol";
 import {IVaultV2MidnightAdapter} from "./interfaces/IVaultV2MidnightAdapter.sol";
-import {ITenorVaultRouterAdapter, NetRateBounds} from "./interfaces/ITenorVaultRouterAdapter.sol";
+import {ITenorVaultRouterAdapter} from "./interfaces/ITenorVaultRouterAdapter.sol";
 
 /// @title TenorVaultRouterAdapter
 /// @notice Bundler3 adapter running TenorRouter batches with a Vault V2 MidnightAdapter as the Midnight taker.
@@ -117,11 +117,9 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
         }
 
         bytes32 id = _MORPHO_MIDNIGHT.touchMarket(market);
-        (uint128 creditBefore, uint128 pendingFeeBefore,) =
-            _MORPHO_MIDNIGHT.updatePositionView(market, id, _midnightAdapter);
-        uint256 debtBefore = _MORPHO_MIDNIGHT.debt(id, _midnightAdapter);
+        PositionSnapshot memory before = NetRateLib.snapshot(_MORPHO_MIDNIGHT, market, id, _midnightAdapter);
         (totals, rawTotals) = _execute(params, actions, maxFill, minFill);
-        _checkNetRate(market, id, rateBounds, sell, creditBefore, pendingFeeBefore, debtBefore, rawTotals);
+        _checkNetRate(market, id, rateBounds, sell, before, rawTotals);
 
         totals[RouterLib.FILL_SELLER_ASSETS] += withdrawn;
         totals[RouterLib.FILL_UNITS] += withdrawn;
@@ -142,41 +140,27 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
         emit WithdrawnAtPar(_midnightAdapter, id, units);
     }
 
-    /// @dev Mirrors MidnightAdapter's buy and sale guardrails on the batch's taker fills: net credit bought against
-    /// buyer assets, net credit sold against seller assets.
-    /// @dev Net units come from the router's taker units with Midnight.take's fee formulas, not from the position,
-    /// which maker callbacks can move by filling the adapter's own offers mid-batch. Batch-level rounding is never
-    /// looser than Midnight's per-take rounding.
+    /// @dev Checks the batch's taker fills against `rateBounds` with NetRateLib.
     function _checkNetRate(
         Market calldata market,
         bytes32 id,
         NetRateBounds calldata rateBounds,
         bool sell,
-        uint256 creditBefore,
-        uint256 pendingFeeBefore,
-        uint256 debtBefore,
+        PositionSnapshot memory before,
         uint256[3] memory rawTotals
     ) internal view {
         uint256 units = rawTotals[RouterLib.FILL_UNITS];
         uint256 ttm = UtilsLib.zeroFloorSub(market.maturity, block.timestamp);
         if (sell) {
-            if (rateBounds.maxNetSellRate == type(uint256).max) return;
-            uint256 creditDecrease = UtilsLib.min(units, creditBefore);
-            uint256 pendingFeeDecrease =
-                creditBefore > 0 ? UtilsLib.mulDivDown(pendingFeeBefore, creditDecrease, creditBefore) : 0;
-            uint256 sold = units - pendingFeeDecrease;
+            uint256 sold = NetRateLib.netUnitsSold(before, units);
             uint256 assets = rawTotals[RouterLib.FILL_SELLER_ASSETS];
-            if (assets < UtilsLib.mulDivUp(sold, WAD, WAD + rateBounds.maxNetSellRate * ttm)) {
+            if (!NetRateLib.sellWithin(sold, assets, rateBounds.maxNetSellRate, ttm)) {
                 revert NetRateOutOfBounds(sold, assets);
             }
         } else {
-            if (rateBounds.minNetBuyRate == 0) return;
-            uint256 creditIncrease = UtilsLib.zeroFloorSub(units, debtBefore);
-            uint256 pendingFeeIncrease =
-                UtilsLib.mulDivUp(creditIncrease, _MORPHO_MIDNIGHT.continuousFee(id) * ttm, WAD);
-            uint256 bought = units - pendingFeeIncrease;
+            uint256 bought = NetRateLib.netUnitsBought(before, units, _MORPHO_MIDNIGHT.continuousFee(id), ttm);
             uint256 assets = rawTotals[RouterLib.FILL_BUYER_ASSETS];
-            if (bought < assets || (bought - assets) * WAD < rateBounds.minNetBuyRate * ttm * assets) {
+            if (!NetRateLib.buyWithin(bought, assets, rateBounds.minNetBuyRate, ttm)) {
                 revert NetRateOutOfBounds(bought, assets);
             }
         }
