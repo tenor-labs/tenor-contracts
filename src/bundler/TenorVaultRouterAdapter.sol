@@ -10,7 +10,6 @@ import {IVaultV2} from "@vault-v2/interfaces/IVaultV2.sol";
 import {TenorRouter, ExecuteParams, Action, MidnightTakeData} from "../router/TenorRouter.sol";
 import {ITenorRouter} from "../router/interfaces/ITenorRouter.sol";
 import {RouterLib} from "../libraries/RouterLib.sol";
-import {NetRateLib, NetRateBounds, PositionSnapshot} from "../libraries/NetRateLib.sol";
 import {IVaultV2MidnightAdapter} from "./interfaces/IVaultV2MidnightAdapter.sol";
 import {ITenorVaultRouterAdapter} from "./interfaces/ITenorVaultRouterAdapter.sol";
 
@@ -50,13 +49,13 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
     }
 
     /// @inheritdoc ITenorVaultRouterAdapter
-    function vaultExecute(
-        address midnightAdapter,
-        ExecuteParams calldata params,
-        NetRateBounds calldata rateBounds,
-        Action[] calldata actions
-    ) external onlyBundler3 withMidnightAdapter(midnightAdapter) returns (uint256, uint256, uint256) {
-        (uint256[3] memory totals,) = _executeVault(params, rateBounds, actions);
+    function vaultExecute(address midnightAdapter, ExecuteParams calldata params, Action[] calldata actions)
+        external
+        onlyBundler3
+        withMidnightAdapter(midnightAdapter)
+        returns (uint256, uint256, uint256)
+    {
+        (uint256[3] memory totals,) = _executeVault(params, actions);
         return (totals[0], totals[1], totals[2]);
     }
 
@@ -64,12 +63,11 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
     function vaultExecuteAndConsume(
         address midnightAdapter,
         ExecuteParams calldata params,
-        NetRateBounds calldata rateBounds,
         Action[] calldata actions,
         bytes32 consumeGroup,
         uint128 maxConsumed
     ) external onlyBundler3 withMidnightAdapter(midnightAdapter) returns (uint256, uint256, uint256) {
-        (uint256[3] memory totals, uint256[3] memory rawTotals) = _executeVault(params, rateBounds, actions);
+        (uint256[3] memory totals, uint256[3] memory rawTotals) = _executeVault(params, actions);
 
         uint8 fillIndex = _fillIndex(params.fillAxis, actions, midnightAdapter);
         uint256 newConsumed = _MORPHO_MIDNIGHT.consumed(midnightAdapter, consumeGroup) + rawTotals[fillIndex];
@@ -83,8 +81,8 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
     /* INTERNAL */
 
     /// @dev Rejects unsupported action fields, resolves sentinels, withdraws repaid credit at par on a sell batch,
-    /// takes the rest and checks its net rate; the withdrawal counts toward the fill and the totals.
-    function _executeVault(ExecuteParams calldata params, NetRateBounds calldata rateBounds, Action[] calldata actions)
+    /// takes the rest; the withdrawal counts toward the fill and the totals.
+    function _executeVault(ExecuteParams calldata params, Action[] calldata actions)
         internal
         returns (uint256[3] memory totals, uint256[3] memory rawTotals)
     {
@@ -116,10 +114,7 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
             minFill = UtilsLib.zeroFloorSub(minFill, withdrawn);
         }
 
-        bytes32 id = _MORPHO_MIDNIGHT.touchMarket(market);
-        PositionSnapshot memory before = NetRateLib.snapshot(_MORPHO_MIDNIGHT, market, id, _midnightAdapter);
         (totals, rawTotals) = _execute(params, actions, maxFill, minFill);
-        _checkNetRate(market, id, rateBounds, sell, before, rawTotals);
 
         totals[RouterLib.FILL_SELLER_ASSETS] += withdrawn;
         totals[RouterLib.FILL_UNITS] += withdrawn;
@@ -138,32 +133,6 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
         address vault = IVaultV2MidnightAdapter(_midnightAdapter).parentVault();
         IVaultV2(vault).deallocate(_midnightAdapter, abi.encode(market), units);
         emit WithdrawnAtPar(_midnightAdapter, id, units);
-    }
-
-    /// @dev Checks the batch's taker fills against `rateBounds` with NetRateLib.
-    function _checkNetRate(
-        Market calldata market,
-        bytes32 id,
-        NetRateBounds calldata rateBounds,
-        bool sell,
-        PositionSnapshot memory before,
-        uint256[3] memory rawTotals
-    ) internal view {
-        uint256 units = rawTotals[RouterLib.FILL_UNITS];
-        uint256 ttm = UtilsLib.zeroFloorSub(market.maturity, block.timestamp);
-        if (sell) {
-            uint256 sold = NetRateLib.netUnitsSold(before, units);
-            uint256 assets = rawTotals[RouterLib.FILL_SELLER_ASSETS];
-            if (!NetRateLib.sellWithin(sold, assets, rateBounds.maxNetSellRate, ttm)) {
-                revert NetRateOutOfBounds(sold, assets);
-            }
-        } else {
-            uint256 bought = NetRateLib.netUnitsBought(before, units, _MORPHO_MIDNIGHT.continuousFee(id), ttm);
-            uint256 assets = rawTotals[RouterLib.FILL_BUYER_ASSETS];
-            if (!NetRateLib.buyWithin(bought, assets, rateBounds.minNetBuyRate, ttm)) {
-                revert NetRateOutOfBounds(bought, assets);
-            }
-        }
     }
 
     /// @dev `FILL_UNITS` resolves to the MidnightAdapter's debt on a buy batch, its up-to-date credit on a sell batch.

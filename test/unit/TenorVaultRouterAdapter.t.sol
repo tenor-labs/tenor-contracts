@@ -13,7 +13,7 @@ import {ErrorsLib as BundlerErrorsLib} from "@bundler3/libraries/ErrorsLib.sol";
 import {IVaultV2} from "@vault-v2/interfaces/IVaultV2.sol";
 import {IVaultV2Factory} from "@vault-v2/interfaces/IVaultV2Factory.sol";
 import {TenorVaultRouterAdapter} from "../../src/bundler/TenorVaultRouterAdapter.sol";
-import {ITenorVaultRouterAdapter, NetRateBounds} from "../../src/bundler/interfaces/ITenorVaultRouterAdapter.sol";
+import {ITenorVaultRouterAdapter} from "../../src/bundler/interfaces/ITenorVaultRouterAdapter.sol";
 import {ITenorRouter} from "../../src/router/interfaces/ITenorRouter.sol";
 import {ExecuteParams, FillAxis, Action, MidnightTakeData} from "../../src/router/TenorRouter.sol";
 import {SellOfferClamp} from "../../src/router/clamps/SellOfferClamp.sol";
@@ -253,10 +253,6 @@ contract TenorVaultRouterAdapterTest is Fixtures {
         p.maxContinuousFee = type(uint256).max;
     }
 
-    function _noBounds() internal pure returns (NetRateBounds memory) {
-        return NetRateBounds({minNetBuyRate: 0, maxNetSellRate: type(uint256).max});
-    }
-
     function _twoSellOffers() internal view returns (Action[] memory actions) {
         actions = new Action[](2);
         actions[0] = _buyAction(_sellOffer(borrower, bytes32(uint256(1))));
@@ -264,15 +260,8 @@ contract TenorVaultRouterAdapterTest is Fixtures {
     }
 
     function _execute(address as_, ExecuteParams memory params, Action[] memory actions) internal {
-        _execute(as_, params, _noBounds(), actions);
-    }
-
-    function _execute(address as_, ExecuteParams memory params, NetRateBounds memory bounds, Action[] memory actions)
-        internal
-    {
         Call[] memory calls = new Call[](1);
-        calls[0] =
-            _call(address(router), abi.encodeCall(router.vaultExecute, (address(adapter), params, bounds, actions)));
+        calls[0] = _call(address(router), abi.encodeCall(router.vaultExecute, (address(adapter), params, actions)));
         vm.prank(as_);
         bundler3.multicall(calls);
     }
@@ -365,7 +354,7 @@ contract TenorVaultRouterAdapterTest is Fixtures {
     function test_revertsWhenNotCalledByBundler3() public {
         vm.prank(allocator);
         vm.expectRevert(BundlerErrorsLib.UnauthorizedSender.selector);
-        router.vaultExecute(address(adapter), _params(OFFER_UNITS, 0), _noBounds(), _twoSellOffers());
+        router.vaultExecute(address(adapter), _params(OFFER_UNITS, 0), _twoSellOffers());
     }
 
     function test_executeWithoutAdapterReverts() public {
@@ -457,63 +446,6 @@ contract TenorVaultRouterAdapterTest is Fixtures {
         _execute(allocator, _params(150e18, 130e18), actions);
     }
 
-    /* NET RATE BOUNDS */
-
-    function _apr(uint256 aprWad) internal pure returns (uint256) {
-        return aprWad / 365 days;
-    }
-
-    function _buyBounds(uint256 minAprWad) internal pure returns (NetRateBounds memory b) {
-        b = _noBounds();
-        b.minNetBuyRate = _apr(minAprWad);
-    }
-
-    function _sellBounds(uint256 maxAprWad) internal pure returns (NetRateBounds memory b) {
-        b = _noBounds();
-        b.maxNetSellRate = _apr(maxAprWad);
-    }
-
-    /// @dev Sell offers at 0.98 over 30 days: about 24.8% APR before fees.
-    function test_buyAboveMinNetRate() public {
-        _execute(allocator, _params(150e18, 150e18), _buyBounds(0.2e18), _twoSellOffers());
-        assertEq(_credit(), 150e18, "bought");
-    }
-
-    function test_buyBelowMinNetRateReverts() public {
-        vm.expectPartialRevert(ITenorVaultRouterAdapter.NetRateOutOfBounds.selector);
-        _execute(allocator, _params(150e18, 150e18), _buyBounds(0.3e18), _twoSellOffers());
-    }
-
-    /// @dev The lender's buy offer at 0.99 with about 30 days left: about 12.3% APR before fees.
-    function test_sellBelowMaxNetRate() public {
-        _execute(allocator, _params(150e18, 150e18), _twoSellOffers());
-        _relaxSaleGuardrails();
-        Action[] memory actions = new Action[](1);
-        actions[0] = _sellAction(_buyOffer(bytes32(uint256(3))));
-
-        _execute(allocator, _params(150e18, 150e18), _sellBounds(0.15e18), actions);
-        assertEq(_credit(), 0, "sold");
-    }
-
-    function test_sellAboveMaxNetRateReverts() public {
-        _execute(allocator, _params(150e18, 150e18), _twoSellOffers());
-        _relaxSaleGuardrails();
-        Action[] memory actions = new Action[](1);
-        actions[0] = _sellAction(_buyOffer(bytes32(uint256(3))));
-
-        vm.expectPartialRevert(ITenorVaultRouterAdapter.NetRateOutOfBounds.selector);
-        _execute(allocator, _params(150e18, 150e18), _sellBounds(0.1e18), actions);
-    }
-
-    function test_netRateIgnoresParWithdrawal() public {
-        _creditWithRepaid();
-        Action[] memory actions = new Action[](1);
-        actions[0] = _sellAction(_buyOffer(bytes32(uint256(3))));
-
-        _execute(allocator, _params(80e18, 80e18), _sellBounds(0), actions);
-        assertEq(_credit(), 70e18, "withdrawn at par under a zero sell rate");
-    }
-
     /* PAR WITHDRAWAL */
 
     function test_sellWithdrawsRepaidCreditAtParFirst() public {
@@ -562,7 +494,7 @@ contract TenorVaultRouterAdapterTest is Fixtures {
             address(router),
             abi.encodeCall(
                 router.vaultExecuteAndConsume,
-                (address(adapter), _params(150e18, 150e18), _noBounds(), actions, group, type(uint128).max)
+                (address(adapter), _params(150e18, 150e18), actions, group, type(uint128).max)
             )
         );
         vm.prank(allocator);
@@ -578,7 +510,7 @@ contract TenorVaultRouterAdapterTest is Fixtures {
             address(router),
             abi.encodeCall(
                 router.vaultExecuteAndConsume,
-                (address(adapter), _params(150e18, 150e18), _noBounds(), _twoSellOffers(), group, type(uint128).max)
+                (address(adapter), _params(150e18, 150e18), _twoSellOffers(), group, type(uint128).max)
             )
         );
         vm.prank(allocator);
@@ -593,14 +525,7 @@ contract TenorVaultRouterAdapterTest is Fixtures {
             address(router),
             abi.encodeCall(
                 router.vaultExecuteAndConsume,
-                (
-                    address(adapter),
-                    _params(150e18, 150e18),
-                    _noBounds(),
-                    _twoSellOffers(),
-                    keccak256("vault-limit"),
-                    100e18
-                )
+                (address(adapter), _params(150e18, 150e18), _twoSellOffers(), keccak256("vault-limit"), 100e18)
             )
         );
         vm.prank(allocator);

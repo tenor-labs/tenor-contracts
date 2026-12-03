@@ -4,7 +4,6 @@ pragma solidity >=0.5.0;
 
 import {ExecuteParams, Action} from "../../router/TenorRouter.sol";
 import {ITenorRouter} from "../../router/interfaces/ITenorRouter.sol";
-import {NetRateBounds} from "../../libraries/NetRateLib.sol";
 
 interface ITenorVaultRouterAdapter is ITenorRouter {
     // EVENTS
@@ -36,26 +35,19 @@ interface ITenorVaultRouterAdapter is ITenorRouter {
     /// @notice The post-execution group counter would exceed `maxConsumed`.
     error ConsumedCapExceeded(uint256 newConsumed, uint256 maxConsumed);
 
-    /// @notice The batch traded `netCredit` of net credit for `assets`, outside the batch's `NetRateBounds`.
-    error NetRateOutOfBounds(uint256 netCredit, uint256 assets);
-
     // FUNCTIONS
 
     /// @notice Executes a batch with `midnightAdapter` as the Midnight taker for every action.
     /// @dev The Bundler3 initiator must be an allocator of `midnightAdapter`'s parent vault, and this adapter must be
     /// one too.
     /// @dev `maxFill`/`minFill` = `type(uint256).max` resolves to the adapter's credit on a sell batch.
-    /// @dev A sell batch first withdraws the adapter's repaid credit at par, up to `maxFill`, then takes the rest;
-    /// `rateBounds` apply to the taken part only.
+    /// @dev A sell batch first withdraws the adapter's repaid credit at par, up to `maxFill`, then takes the rest.
     /// @return buyerAssets Total buyer-side asset flow across the batch.
     /// @return sellerAssets Total seller-side asset flow across the batch.
     /// @return units Total market units filled across the batch.
-    function vaultExecute(
-        address midnightAdapter,
-        ExecuteParams calldata params,
-        NetRateBounds calldata rateBounds,
-        Action[] calldata actions
-    ) external returns (uint256 buyerAssets, uint256 sellerAssets, uint256 units);
+    function vaultExecute(address midnightAdapter, ExecuteParams calldata params, Action[] calldata actions)
+        external
+        returns (uint256 buyerAssets, uint256 sellerAssets, uint256 units);
 
     /// @notice `vaultExecute`, then adds the filled amount on `params.fillAxis` to the MidnightAdapter's
     /// `consumed[consumeGroup]`.
@@ -63,7 +55,6 @@ interface ITenorVaultRouterAdapter is ITenorRouter {
     function vaultExecuteAndConsume(
         address midnightAdapter,
         ExecuteParams calldata params,
-        NetRateBounds calldata rateBounds,
         Action[] calldata actions,
         bytes32 consumeGroup,
         uint128 maxConsumed
