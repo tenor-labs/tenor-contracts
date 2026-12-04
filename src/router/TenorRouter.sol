@@ -258,6 +258,7 @@ abstract contract TenorRouter is ITenorRouter {
 
     function _dispatchMidnightTake(Action calldata action, address initiator, uint8 fillIndex, uint256 remaining)
         internal
+        virtual
         returns (bool, uint256, uint256, uint256, bytes32, bytes memory)
     {
         MidnightTakeData calldata d = action.take;

@@ -15,6 +15,7 @@
 - 3 supply/withdraw callbacks (`MidnightSupplyCollateralCallback`, `MidnightSupplyVaultSharesCallback`, `MidnightWithdrawVaultSharesCallback`)
 - `MidnightWithdrawableCallback` — standing par BUY offer over a market's withdrawable (offer maker, ratifier and callback in one contract)
 - `TenorRouter.sol` — batch execution
+- `TenorVaultRouterAdapter.sol` + `NetRateLib.sol` — TenorRouter batches for a Vault V2, with its MidnightAdapter as the taker
 - `MidnightLib.sol` — view helpers for clamp health checks
 - Clamp contracts (`src/router/clamps/`)
 - `DelayedLiquidationGate.sol`, `VaultV2AllowlistGate.sol`, `MidnightAllowlistGate.sol`
@@ -373,6 +374,17 @@ In `_ratifyRate`, because the user is always the offer maker, the Midnight settl
 | ADJUSTER-3 | **`afterDispatch` matches the callback's onchain fee** | For the configured `feeRate` and `FeeFormula`, `afterDispatch` returns exactly the fee the corresponding callback charges onchain. INTEREST uses `CallbackLib.{buyer,seller}FeeFromTick`; PERCENTAGE uses `CallbackLib.percentageFee`. If the adjuster's config drifts from the callback's config, tracking drifts — but no funds move (the adjuster is view-only and the router books only in the taker-worsening direction). |
 | ADJUSTER-4 | **`beforeDispatch` is orientation-aware** | The initiator is always the taker, so the settlement fee is folded into the price for the taker-side fill dimension (`(fillIndex == FILL_BUYER_ASSETS) != offer.buy`). The PERCENTAGE seller inverse matches Midnight's seller-receipt forward rounding — down for BUY (taker-seller), up for SELL (maker-seller) — so the cap never overshoots `remainingBudget` (would cause post-dispatch `FillOvershoot`). |
 
+### Vault Adapter (src/bundler/TenorVaultRouterAdapter.sol, src/libraries/NetRateLib.sol)
+
+Added after the formal verification; not formally verified. Covered by unit tests against a real VaultV2 and MidnightAdapter, and by NetRateLib fuzz tests against a real Midnight.
+
+| ID | Property | Description |
+|----|----------|-------------|
+| VRA-1 | **Allocator gate** | `vaultExecute` and `vaultExecuteAndConsume` are Bundler3-only and revert `NotAllocator` unless the Bundler3 initiator is an allocator of the MidnightAdapter's parent vault. The vault checked is pinned for the batch: the par withdrawal deallocates from that same vault. The inherited `execute` reverts `MidnightAdapterRequired`. |
+| VRA-2 | **No token custody** | The adapter never holds loan tokens: the MidnightAdapter is the taker, payer and receiver of every take (`takerCallback`, `receiverIfTakerIsSeller` and `feeAdjuster` must be zero), and the par withdrawal goes from Midnight to the vault through `vault.deallocate`. |
+| VRA-3 | **Par withdrawal bounded** | On a sell batch only, the units withdrawn at par are `<= min(credit, withdrawable, maxFill)`, where `credit` is the MidnightAdapter's up-to-date credit and `withdrawable` the market's. They count toward the fill, the totals and the consumed counter. |
+| VRA-4 | **Net-rate bound never looser than Midnight** | `NetRateBounds` is checked on the batch's taker fills, never on a position delta, and excludes the par withdrawal. `NetRateLib` derives net units with `Midnight.take`'s fee formulas, and its batch-level rounding is never looser than Midnight's per-take rounding: it never reports more net units bought, or fewer net units sold, than the takes produce. |
+
 ---
 
 ## 8. MidnightLib — View Helper Properties (src/libraries/MidnightLib.sol)
@@ -511,6 +523,7 @@ The router does **not** validate its input. If input is malformed, no execution 
 | **P1** | CLAMP-1..4 | Clamp correctness — safety, tightness, no-revert, source exhaustion | Tested |
 | **P1** | ROUTER-1..5, ROUTER-7, ROUTER-8 | Fill/slippage enforcement, same market/side batch invariants, taker-pinned ASSETS axis, allow-revert handling | Pre-existing + new (4/5/7 tested in PR #465) |
 | **P1** | ADJUSTER-1, ADJUSTER-2, ADJUSTER-3 | Fee adjuster: monotonic tightening, conservative `beforeDispatch` cap, `afterDispatch` matches callback | Tested |
+| **P1** | VRA-1..4 | Vault adapter: allocator gate with the vault pinned, no token custody, par withdrawal bounded, net-rate bound never looser than Midnight | Tested (unit + fuzz) |
 | **P1** | ML-1 | MidnightLib mirrors isHealthy — clamp health checks use correct formula | Gap |
 | **P1** | ORCH-1 [✅](./specs/ratifier/valid_state.spec#L5-L11), ORCH-2 [✅](./specs/ratifier/valid_state.spec#L13-L18), ORCH-3 [✅](./specs/ratifier/unit.spec#L6-L24), ORCH-14 [✅](./specs/ratifier/highlevel.spec#L63-L88), ORCH-15 [✅](./specs/ratifier/unit.spec#L26-L52) | Fee config bounds, layering, market ID selection, and migration-group isolation | Tested (ORCH-14: Gap, ORCH-15: By inspection) |
 | **P1** | ORCH-NEW-6..8 [✅](./specs/ratifier/revert.spec#L20-L36) | Ratifier `isRatified` guards — seller-receiver pinning, reserved group namespace, 64-byte `ratifierData` length | By inspection |

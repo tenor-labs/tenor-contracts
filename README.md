@@ -187,7 +187,7 @@ To pause renewals for a specific market/route, users can set their `interestRate
 
 ## Tenor Router
 
-Abstract batch execution router that fills a user's source position across N offers in a single transaction. Deployed only as a base for `TenorRouterAdapterBase`/`TenorAdapter`, never standalone. Each action dispatches to raw Morpho Midnight `take()`.
+Abstract batch execution router that fills a user's source position across N offers in a single transaction. Deployed only as a base for `TenorRouterAdapterBase`/`TenorAdapter` and `TenorVaultRouterAdapter`, never standalone. Each action dispatches through `_dispatchMidnightTake` to raw Morpho Midnight `take()`; `TenorVaultRouterAdapter` overrides it to take through a Vault V2 `MidnightAdapter`.
 
 - **Fill accumulation** - Tracks total filled amount along a `FillAxis` (`ASSETS` or `UNITS`). `ASSETS` resolves to the batch's side (buyer or seller) — capping on the counterparty's flow is unrepresentable. Stops once `maxFill` is reached, reverts if under `minFill`. `maxFill`/`minFill = type(uint256).max` is a renewal/close-out sentinel resolved against onchain state by `TenorRouterAdapterBase._resolveSentinel`
 - **Per-batch invariants** - All actions in a batch must share the same market and the same side (buyer vs seller). The initiator is always the Midnight taker. Optional `reduceOnly` reverts if the initiator's wrong-side position grows across the batch
@@ -220,17 +220,27 @@ Stateless, view-only contracts that cap `takeUnits` before dispatch. There is on
 
 `MarketMakingPolicyAdapter` is a separate standalone adapter for writing `MarketMakingPolicy` curves (`marketMakingSetCurve`, `marketMakingClearCurve`) on behalf of the bundle initiator. The policy is passed per call. Its actions live in `MarketMakingPolicyAdapterBase`.
 
+`TenorVaultRouterAdapter` is a separate standalone adapter that runs TenorRouter batches for a Vault V2 through its `MidnightAdapter`. The adapter, not the bundle initiator, is the Midnight taker, and each take goes through `MidnightAdapter.take`, so the vault's caps and the adapter's buy and sell limits apply. It overrides `_dispatchMidnightTake` and keeps `_capTakeUnits`, so clamps, offer capacity and the fill budget apply as in `TenorAdapter`.
+
+- **Roles** - The vault's curator makes `TenorVaultRouterAdapter` an allocator. Each call then requires the bundle initiator to be an allocator of the `MidnightAdapter`'s parent vault (`NotAllocator`).
+- **Entry points** - `vaultExecute(midnightAdapter, params, rateBounds, actions)` and `vaultExecuteAndConsume`; the inherited `execute` reverts (`MidnightAdapterRequired`).
+- **Actions** - `takerCallback`, `receiverIfTakerIsSeller` and `feeAdjuster` must be zero (`UnsupportedActionField`): the `MidnightAdapter` is its own taker callback and receiver. `takerCallbackData` is forwarded to it: `abi.encode(fundingAdapter, data)` on buys, empty on sells.
+- **Net-rate bounds** - `NetRateBounds` bounds the batch in the units of the `MidnightAdapter`'s `minNetBuyRate` / `maxNetSellRate` (simple rate per second, WAD, on credit net of the pending continuous fee), checked with the adapter's own formulas on the batch's taker fills (`NetRateOutOfBounds`). `NetRateLib` derives net units from the router's taker units with `Midnight.take`'s fee formulas, never from a position delta that maker callbacks could move, and holds `NetRateBounds` for reuse by a future `TenorAdapter`. `minNetBuyRate = 0` and `maxNetSellRate = type(uint256).max` disable them.
+- **Sentinels** - Only `FILL_UNITS` resolves: to the `MidnightAdapter`'s credit on a sell batch, closing the position.
+- **Par withdrawal** - A sell batch first withdraws the `MidnightAdapter`'s repaid credit to the vault at one asset per unit (`vault.deallocate`), up to `maxFill`, and only sells the rest to offers. The withdrawal counts toward the fill, the totals and `vaultExecuteAndConsume`'s counter, not toward the net-rate bound, and emits `WithdrawnAtPar`.
+- **Consume** - `vaultExecuteAndConsume` writes the `MidnightAdapter`'s `consumed` counter through `MidnightAdapter.setConsumed`.
+
 ---
 
 ## Project Structure
 
 ```
 src/
-├── bundler/                         # Bundler3 adapters (TenorAdapter, AuthorizationAdapter, MarketMakingPolicyAdapter)
+├── bundler/                         # Bundler3 adapters (TenorAdapter, AuthorizationAdapter, MarketMakingPolicyAdapter, TenorVaultRouterAdapter)
 ├── callbacks/                       # Stateless take callbacks (10 types)
 ├── factories/                       # CREATE2 deployment factories
 ├── gates/                           # Access control gates
-├── libraries/                       # Shared libraries (CallbackLib, CollateralTransferLib, RouterLib, TakeMathLib, MidnightLib, etc.)
+├── libraries/                       # Shared libraries (CallbackLib, CollateralTransferLib, RouterLib, TakeMathLib, MidnightLib, NetRateLib, etc.)
 ├── oracles/                         # Oracle with validation
 ├── periphery/
 │   └── MidnightVaultExecutor.sol    # Vault share lifecycle management
@@ -258,6 +268,7 @@ The following were **outside the formal scope** of the security audits:
 
 - The clamp contracts in `src/router/clamps/` — optional, opt-in per action and inactive unless an `action.clamp` address is supplied.
 - `MidnightWithdrawableCallback` — added after the security reviews in `audits/` and the formal verification report in `certora/README.md`; its properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§4l).
+- `TenorVaultRouterAdapter` and `NetRateLib` — added after the security reviews in `audits/` and the formal verification report in `certora/README.md`; their properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§7, Vault Adapter).
 - `CallbackFeeAdjuster` — fees are disabled at launch (`feeAdjuster` is pinned to `address(0)`) and this contract is not instantiated by any deployment.
 
 `TakeMathLib` is shared routing math used on the core take path and was reviewed in scope.
