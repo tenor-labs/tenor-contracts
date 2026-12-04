@@ -21,6 +21,9 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
     /// @dev The MidnightAdapter taking in the running batch, zero outside a batch.
     address internal transient _midnightAdapter;
 
+    /// @dev The MidnightAdapter's parent vault, as checked by `withMidnightAdapter`; zero outside a batch.
+    address internal transient _vault;
+
     constructor(address bundler3, address morphoMidnight) CoreAdapter(bundler3) TenorRouter(morphoMidnight) {}
 
     modifier withMidnightAdapter(address midnightAdapter) {
@@ -28,8 +31,10 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
         address vault = IVaultV2MidnightAdapter(midnightAdapter).parentVault();
         if (!IVaultV2(vault).isAllocator(initiator())) revert NotAllocator();
         _midnightAdapter = midnightAdapter;
+        _vault = vault;
         _;
         _midnightAdapter = address(0);
+        _vault = address(0);
     }
 
     /// @dev The Midnight taker is the batch's MidnightAdapter, not the Bundler3 initiator.
@@ -109,14 +114,14 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
 
         Market calldata market = actions[0].offer.market;
         bool sell = !_initiatorIsBuyer(actions[0], _midnightAdapter);
+        bytes32 id = _MORPHO_MIDNIGHT.touchMarket(market);
         uint256 withdrawn;
         if (sell) {
-            withdrawn = _withdrawAtPar(market, maxFill);
+            withdrawn = _withdrawAtPar(market, id, maxFill);
             maxFill -= withdrawn;
             minFill = UtilsLib.zeroFloorSub(minFill, withdrawn);
         }
 
-        bytes32 id = _MORPHO_MIDNIGHT.touchMarket(market);
         PositionSnapshot memory before = NetRateLib.snapshot(_MORPHO_MIDNIGHT, market, id, _midnightAdapter);
         (totals, rawTotals) = _execute(params, actions, maxFill, minFill);
         _checkNetRate(market, id, rateBounds, sell, before, rawTotals);
@@ -127,16 +132,14 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
         rawTotals[RouterLib.FILL_UNITS] += withdrawn;
     }
 
-    /// @dev Withdraws up to `maxUnits` of the MidnightAdapter's repaid credit in `market` to the vault, one asset per
-    /// unit; returns the units withdrawn.
-    function _withdrawAtPar(Market calldata market, uint256 maxUnits) internal returns (uint256 units) {
-        bytes32 id = _MORPHO_MIDNIGHT.touchMarket(market);
+    /// @dev Withdraws up to `maxUnits` of the MidnightAdapter's repaid credit in `market` (id `id`, touched) to the
+    /// vault, one asset per unit; returns the units withdrawn.
+    function _withdrawAtPar(Market calldata market, bytes32 id, uint256 maxUnits) internal returns (uint256 units) {
         units = UtilsLib.min(
             UtilsLib.min(maxUnits, _updatedCredit(market, id, _midnightAdapter)), _MORPHO_MIDNIGHT.withdrawable(id)
         );
         if (units == 0) return 0;
-        address vault = IVaultV2MidnightAdapter(_midnightAdapter).parentVault();
-        IVaultV2(vault).deallocate(_midnightAdapter, abi.encode(market), units);
+        IVaultV2(_vault).deallocate(_midnightAdapter, abi.encode(market), units);
         emit WithdrawnAtPar(_midnightAdapter, id, units);
     }
 
@@ -166,11 +169,13 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
         }
     }
 
-    /// @dev `FILL_UNITS` resolves to the MidnightAdapter's debt on a buy batch, its up-to-date credit on a sell batch.
+    /// @dev `FILL_UNITS` resolves to the MidnightAdapter's up-to-date credit on a sell batch. Buy batches have no
+    /// sentinel: the MidnightAdapter holds no collateral, so it never has debt to close.
     function _resolveSentinel(uint8 fillIndex, Action[] calldata actions) internal view returns (uint256) {
-        if (fillIndex != RouterLib.FILL_UNITS) revert SentinelNotSupported(fillIndex);
+        if (fillIndex != RouterLib.FILL_UNITS || _initiatorIsBuyer(actions[0], _midnightAdapter)) {
+            revert SentinelNotSupported(fillIndex);
+        }
         bytes32 id = IdLib.toId(actions[0].offer.market);
-        if (_initiatorIsBuyer(actions[0], _midnightAdapter)) return _MORPHO_MIDNIGHT.debt(id, _midnightAdapter);
         if (_MORPHO_MIDNIGHT.tickSpacing(id) == 0) return 0;
         return _updatedCredit(actions[0].offer.market, id, _midnightAdapter);
     }
