@@ -268,6 +268,7 @@ The following were **outside the formal scope** of the security audits:
 
 - The clamp contracts in `src/router/clamps/` — optional, opt-in per action and inactive unless an `action.clamp` address is supplied.
 - `MidnightWithdrawableCallback` — added after the security reviews in `audits/` and the formal verification report in `certora/README.md`; its properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§4l).
+- `TenorVaultRouterAdapter` and `NetRateLib` — added after the security reviews in `audits/` and the formal verification report in `certora/README.md`; their properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§7, Vault Adapter).
 - `CallbackFeeAdjuster` — fees are disabled at launch (`feeAdjuster` is pinned to `address(0)`) and this contract is not instantiated by any deployment.
 
 `TakeMathLib` is shared routing math used on the core take path and was reviewed in scope.
