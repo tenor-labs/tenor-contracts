@@ -422,8 +422,8 @@ contract TenorVaultRouterAdapterTest is Fixtures {
         _execute(allocator, params, _twoSellOffers());
     }
 
-    function test_buySentinelResolvesToZero() public {
-        vm.expectPartialRevert(ITenorVaultRouterAdapter.SentinelResolvedToZero.selector);
+    function test_buySentinelNotSupported() public {
+        vm.expectPartialRevert(ITenorVaultRouterAdapter.SentinelNotSupported.selector);
         _execute(allocator, _params(type(uint256).max, 0), _twoSellOffers());
     }
 
@@ -512,6 +512,25 @@ contract TenorVaultRouterAdapterTest is Fixtures {
 
         _execute(allocator, _params(80e18, 80e18), _sellBounds(0), actions);
         assertEq(_credit(), 70e18, "withdrawn at par under a zero sell rate");
+    }
+
+    uint256 internal constant SOLD_APR_BELOW = 0.12e18;
+    uint256 internal constant SOLD_APR_ABOVE = 0.13e18;
+
+    /// @dev 100 withdrawn at par, 50 sold at about 12.3% APR: the bound applies to the sold part only.
+    function test_netRateBoundsTheSoldPartOnly() public {
+        _creditWithRepaid();
+        Action[] memory actions = new Action[](1);
+        actions[0] = _sellAction(_buyOffer(bytes32(uint256(3))));
+
+        uint256 snap = vm.snapshotState();
+        vm.expectPartialRevert(ITenorVaultRouterAdapter.NetRateOutOfBounds.selector);
+        _execute(allocator, _params(150e18, 150e18), _sellBounds(SOLD_APR_BELOW), actions);
+
+        vm.revertToState(snap);
+        _execute(allocator, _params(150e18, 150e18), _sellBounds(SOLD_APR_ABOVE), actions);
+        assertEq(_credit(), 0, "withdrawn and sold");
+        assertEq(midnight.consumed(lender, bytes32(uint256(3))), 50e18, "50 sold");
     }
 
     /* PAR WITHDRAWAL */
