@@ -26,7 +26,8 @@ interface ITenorVaultRouterAdapter is ITenorRouter {
     /// MidnightAdapter does not take.
     error UnsupportedActionField(uint256 index);
 
-    /// @notice A `type(uint256).max` `maxFill`/`minFill` was supplied for a fill index other than `FILL_UNITS`.
+    /// @notice A `type(uint256).max` `maxFill`/`minFill` was supplied for a fill index other than `FILL_UNITS`, or on
+    /// a buy batch.
     error SentinelNotSupported(uint8 fillIndex);
 
     /// @notice A `type(uint256).max` `maxFill`/`minFill` resolved to zero.

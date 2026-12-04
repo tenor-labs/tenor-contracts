@@ -411,8 +411,8 @@ contract TenorVaultRouterAdapterTest is Fixtures {
         _execute(allocator, params, _twoSellOffers());
     }
 
-    function test_buySentinelResolvesToZero() public {
-        vm.expectPartialRevert(ITenorVaultRouterAdapter.SentinelResolvedToZero.selector);
+    function test_buySentinelNotSupported() public {
+        vm.expectPartialRevert(ITenorVaultRouterAdapter.SentinelNotSupported.selector);
         _execute(allocator, _params(type(uint256).max, 0), _twoSellOffers());
     }
 

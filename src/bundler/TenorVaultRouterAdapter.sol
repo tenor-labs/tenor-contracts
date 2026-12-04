@@ -20,6 +20,9 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
     /// @dev The MidnightAdapter taking in the running batch, zero outside a batch.
     address internal transient _midnightAdapter;
 
+    /// @dev The MidnightAdapter's parent vault, as checked by `withMidnightAdapter`; zero outside a batch.
+    address internal transient _vault;
+
     constructor(address bundler3, address morphoMidnight) CoreAdapter(bundler3) TenorRouter(morphoMidnight) {}
 
     modifier withMidnightAdapter(address midnightAdapter) {
@@ -27,8 +30,10 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
         address vault = IVaultV2MidnightAdapter(midnightAdapter).parentVault();
         if (!IVaultV2(vault).isAllocator(initiator())) revert NotAllocator();
         _midnightAdapter = midnightAdapter;
+        _vault = vault;
         _;
         _midnightAdapter = address(0);
+        _vault = address(0);
     }
 
     /// @dev The Midnight taker is the batch's MidnightAdapter, not the Bundler3 initiator.
@@ -130,16 +135,17 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
             UtilsLib.min(maxUnits, _updatedCredit(market, id, _midnightAdapter)), _MORPHO_MIDNIGHT.withdrawable(id)
         );
         if (units == 0) return 0;
-        address vault = IVaultV2MidnightAdapter(_midnightAdapter).parentVault();
-        IVaultV2(vault).deallocate(_midnightAdapter, abi.encode(market), units);
+        IVaultV2(_vault).deallocate(_midnightAdapter, abi.encode(market), units);
         emit WithdrawnAtPar(_midnightAdapter, id, units);
     }
 
-    /// @dev `FILL_UNITS` resolves to the MidnightAdapter's debt on a buy batch, its up-to-date credit on a sell batch.
+    /// @dev `FILL_UNITS` resolves to the MidnightAdapter's up-to-date credit on a sell batch. Buy batches have no
+    /// sentinel: the MidnightAdapter holds no collateral, so it never has debt to close.
     function _resolveSentinel(uint8 fillIndex, Action[] calldata actions) internal view returns (uint256) {
-        if (fillIndex != RouterLib.FILL_UNITS) revert SentinelNotSupported(fillIndex);
+        if (fillIndex != RouterLib.FILL_UNITS || _initiatorIsBuyer(actions[0], _midnightAdapter)) {
+            revert SentinelNotSupported(fillIndex);
+        }
         bytes32 id = IdLib.toId(actions[0].offer.market);
-        if (_initiatorIsBuyer(actions[0], _midnightAdapter)) return _MORPHO_MIDNIGHT.debt(id, _midnightAdapter);
         if (_MORPHO_MIDNIGHT.tickSpacing(id) == 0) return 0;
         return _updatedCredit(actions[0].offer.market, id, _midnightAdapter);
     }
