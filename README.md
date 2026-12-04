@@ -205,6 +205,7 @@ Stateless, view-only contracts that cap `takeUnits` before dispatch. There is on
 - **Migration / renewal clamps** — `BorrowMidnightRenewalClamp`, `LendMidnightRenewalClamp`, `BorrowBlueToMidnightClamp`, `LendVaultToMidnightClamp`, `BorrowMidnightToBlueClamp`, `LendMidnightToVaultClamp`
 - **Standalone-callback clamps** — `SupplyCollateralCallbackClamp` (used with `MidnightSupplyCollateralCallback`), `VaultSupplyClamp` (used with `MidnightSupplyVaultSharesCallback`), `VaultWithdrawClamp` (used with `MidnightWithdrawVaultSharesCallback`), `MidnightWithdrawableClamp` (used with `MidnightWithdrawableCallback`)
 - **Callback-less offer clamps** — `BuyOfferClamp` (BUY offers — buyer pays loan tokens directly to Midnight), `SellOfferClamp` (SELL offers — seller resells existing credit or borrows against onchain collateral)
+- **Funding liquidity clamp** — `FundingLiquidityClamp` (BUY offers whose callback pulls the loan token from a funding source, such as a Vault V2 MidnightAdapter: caps by a token balance, a Blue supply position within the market's liquidity, or a Midnight market's withdrawable liquidity)
 
 ---
 
