@@ -87,8 +87,8 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
 
     /* INTERNAL */
 
-    /// @dev Rejects unsupported action fields, resolves sentinels, withdraws repaid credit at par on a sell batch,
-    /// takes the rest and checks its net rate; the withdrawal counts toward the fill and the totals.
+    /// @dev Rejects unsupported action fields, resolves sentinels, runs the batch, with a par withdrawal on a sell
+    /// batch, and checks its net rate.
     function _executeVault(ExecuteParams calldata params, NetRateBounds calldata rateBounds, Action[] calldata actions)
         internal
         returns (uint256[3] memory totals, uint256[3] memory rawTotals)
@@ -115,35 +115,27 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
         Market calldata market = actions[0].offer.market;
         bool sell = !_initiatorIsBuyer(actions[0], _midnightAdapter);
         bytes32 id = _MORPHO_MIDNIGHT.touchMarket(market);
-        uint256 withdrawn;
-        if (sell) {
-            withdrawn = _withdrawAtPar(market, id, maxFill);
-            maxFill -= withdrawn;
-            minFill = UtilsLib.zeroFloorSub(minFill, withdrawn);
-        }
-
         PositionSnapshot memory before = NetRateLib.snapshot(_MORPHO_MIDNIGHT, market, id, _midnightAdapter);
-        (totals, rawTotals) = _execute(params, actions, maxFill, minFill);
+        (totals, rawTotals) = _execute(params, actions, maxFill, minFill, sell, _vault);
         _checkNetRate(market, id, rateBounds, sell, before, rawTotals);
-
-        totals[RouterLib.FILL_SELLER_ASSETS] += withdrawn;
-        totals[RouterLib.FILL_UNITS] += withdrawn;
-        rawTotals[RouterLib.FILL_SELLER_ASSETS] += withdrawn;
-        rawTotals[RouterLib.FILL_UNITS] += withdrawn;
     }
 
-    /// @dev Withdraws up to `maxUnits` of the MidnightAdapter's repaid credit in `market` (id `id`, touched) to the
-    /// vault, one asset per unit; returns the units withdrawn.
-    function _withdrawAtPar(Market calldata market, bytes32 id, uint256 maxUnits) internal returns (uint256 units) {
-        units = UtilsLib.min(
-            UtilsLib.min(maxUnits, _updatedCredit(market, id, _midnightAdapter)), _MORPHO_MIDNIGHT.withdrawable(id)
-        );
+    /// @dev Withdraws up to `maxUnits` of the MidnightAdapter's repaid credit to the vault. Sell batches only.
+    function _fillAtPar(
+        Market calldata market,
+        bytes32 id,
+        address midnightAdapter,
+        bool,
+        uint256 maxUnits,
+        address vault
+    ) internal override returns (uint256 units) {
+        units = _capWithdrawUnits(market, id, midnightAdapter, maxUnits);
         if (units == 0) return 0;
-        IVaultV2(_vault).deallocate(_midnightAdapter, abi.encode(market), units);
-        emit WithdrawnAtPar(_midnightAdapter, id, units);
+        IVaultV2(vault).deallocate(midnightAdapter, abi.encode(market), units);
+        emit WithdrawnAtPar(midnightAdapter, id, units);
     }
 
-    /// @dev Checks the batch's taker fills against `rateBounds` with NetRateLib.
+    /// @dev Checks the batch's fills, par withdrawal included, against `rateBounds` with NetRateLib.
     function _checkNetRate(
         Market calldata market,
         bytes32 id,

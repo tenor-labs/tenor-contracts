@@ -46,8 +46,8 @@ interface ITenorVaultRouterAdapter is ITenorRouter {
     /// @dev The Bundler3 initiator must be an allocator of `midnightAdapter`'s parent vault, and this adapter must be
     /// one too.
     /// @dev `maxFill`/`minFill` = `type(uint256).max` resolves to the adapter's credit on a sell batch.
-    /// @dev A sell batch first withdraws the adapter's repaid credit at par, up to `maxFill`, then takes the rest;
-    /// `rateBounds` apply to the taken part only.
+    /// @dev A sell batch first withdraws the adapter's repaid credit at par, up to `maxFill`, then takes the rest.
+    /// The withdrawal counts toward `minFill`, the price bounds, `rateBounds` and the totals.
     /// @return buyerAssets Total buyer-side asset flow across the batch.
     /// @return sellerAssets Total seller-side asset flow across the batch.
     /// @return units Total market units filled across the batch.

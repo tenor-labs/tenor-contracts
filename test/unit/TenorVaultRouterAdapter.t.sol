@@ -505,7 +505,7 @@ contract TenorVaultRouterAdapterTest is Fixtures {
         _execute(allocator, _params(150e18, 150e18), _sellBounds(0.1e18), actions);
     }
 
-    function test_netRateIgnoresParWithdrawal() public {
+    function test_parWithdrawalPassesZeroSellRate() public {
         _creditWithRepaid();
         Action[] memory actions = new Action[](1);
         actions[0] = _sellAction(_buyOffer(bytes32(uint256(3))));
@@ -514,23 +514,63 @@ contract TenorVaultRouterAdapterTest is Fixtures {
         assertEq(_credit(), 70e18, "withdrawn at par under a zero sell rate");
     }
 
-    uint256 internal constant SOLD_APR_BELOW = 0.12e18;
-    uint256 internal constant SOLD_APR_ABOVE = 0.13e18;
+    uint256 internal constant BLENDED_APR_BELOW = 0.04e18;
+    uint256 internal constant BLENDED_APR_ABOVE = 0.0415e18;
 
-    /// @dev 100 withdrawn at par, 50 sold at about 12.3% APR: the bound applies to the sold part only.
-    function test_netRateBoundsTheSoldPartOnly() public {
+    /// @dev 100 withdrawn at par, 50 sold at about 12.3% APR: about 4.07% APR on the 150.
+    function test_netRateBoundsTheBlendedSale() public {
         _creditWithRepaid();
         Action[] memory actions = new Action[](1);
         actions[0] = _sellAction(_buyOffer(bytes32(uint256(3))));
 
         uint256 snap = vm.snapshotState();
         vm.expectPartialRevert(ITenorVaultRouterAdapter.NetRateOutOfBounds.selector);
-        _execute(allocator, _params(150e18, 150e18), _sellBounds(SOLD_APR_BELOW), actions);
+        _execute(allocator, _params(150e18, 150e18), _sellBounds(BLENDED_APR_BELOW), actions);
 
         vm.revertToState(snap);
-        _execute(allocator, _params(150e18, 150e18), _sellBounds(SOLD_APR_ABOVE), actions);
+        _execute(allocator, _params(150e18, 150e18), _sellBounds(BLENDED_APR_ABOVE), actions);
         assertEq(_credit(), 0, "withdrawn and sold");
         assertEq(midnight.consumed(lender, bytes32(uint256(3))), 50e18, "50 sold");
+    }
+
+    /// @dev `lender` buys credit from `borrower2` and withdraws the market's repaid assets with it.
+    function _drainWithdrawable(uint256 units) internal {
+        Offer memory offer = _buyOffer(bytes32(uint256(9)));
+        vm.prank(borrower2);
+        midnight.take(offer, "", units, borrower2, borrower2, address(0), "");
+        vm.prank(lender);
+        midnight.withdraw(market, units, lender, lender);
+    }
+
+    function test_netRateCatchesDrainedWithdrawable() public {
+        _creditWithRepaid();
+        _collateralize(borrower2, 2 * OFFER_UNITS);
+        _drainWithdrawable(OFFER_UNITS);
+        Action[] memory actions = new Action[](1);
+        actions[0] = _sellAction(_buyOffer(bytes32(uint256(3))));
+
+        vm.expectPartialRevert(ITenorVaultRouterAdapter.NetRateOutOfBounds.selector);
+        _execute(allocator, _params(150e18, 150e18), _sellBounds(BLENDED_APR_ABOVE), actions);
+    }
+
+    uint256 internal constant BLENDED_PRICE_BELOW = 0.996e18;
+
+    function test_minPriceCoversParWithdrawal() public {
+        _creditWithRepaid();
+        Action[] memory actions = new Action[](1);
+        actions[0] = _sellAction(_buyOffer(bytes32(uint256(3))));
+        ExecuteParams memory params = _params(150e18, 150e18);
+        params.minPrice = BLENDED_PRICE_BELOW;
+
+        uint256 snap = vm.snapshotState();
+        _execute(allocator, params, actions);
+        assertEq(_credit(), 0, "0.99 sale passes a blended 0.996 floor");
+
+        vm.revertToState(snap);
+        _collateralize(borrower2, 2 * OFFER_UNITS);
+        _drainWithdrawable(OFFER_UNITS);
+        vm.expectPartialRevert(ITenorRouter.PriceSlippageExceeded.selector);
+        _execute(allocator, params, actions);
     }
 
     /* PAR WITHDRAWAL */

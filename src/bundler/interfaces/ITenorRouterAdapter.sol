@@ -20,6 +20,19 @@ interface ITenorRouterAdapter is ITenorRouter {
 
     // FUNCTIONS
 
+    /// @notice `execute`, plus a fill at par, one asset per unit and without settlement fee: a sell batch first
+    ///         withdraws the initiator's credit, up to `maxFill` and the market's withdrawable assets; a buy batch then
+    ///         repays the initiator's remaining debt, up to what is left of `maxFill`.
+    /// @dev The par fill counts toward `maxFill`, `minFill`, the price bounds and the batch side's totals.
+    /// @dev A repayment is paid from this adapter's loan token balance.
+    /// @param parReceiver Receiver of the withdrawn assets; unused on a buy batch.
+    /// @return buyerAssets Total buyer-side asset flow across the batch (post-fee).
+    /// @return sellerAssets Total seller-side asset flow across the batch (post-fee).
+    /// @return units Total market units filled across the batch.
+    function executeWithParFill(ExecuteParams calldata params, Action[] calldata actions, address parReceiver)
+        external
+        returns (uint256 buyerAssets, uint256 sellerAssets, uint256 units);
+
     /// @notice Executes a batch then increments the caller's consumed counter for `consumeGroup`
     ///         by the filled amount in the `params.fillAxis` dimension; enables mixed-execution
     ///         limit orders in one tx.
