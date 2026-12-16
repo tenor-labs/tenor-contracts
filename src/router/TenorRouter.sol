@@ -115,7 +115,7 @@ abstract contract TenorRouter is ITenorRouter {
         internal
         returns (uint256[3] memory totals, uint256[3] memory rawTotals)
     {
-        return _execute(params, actions, params.maxFill, params.minFill);
+        return _execute(params, actions, params.maxFill, params.minFill, false, address(0));
     }
 
     /// @dev `totals` holds the initiator-facing amounts after `feeAdjuster.afterDispatch()` has tilted them in the
@@ -126,10 +126,16 @@ abstract contract TenorRouter is ITenorRouter {
     /// offers filled during the batch, e.g. via reentrancy.
     /// @dev To reconcile the initiator's consumption, add `rawTotals` to `consumed[initiator][group]`: the two never
     /// overlap, so the sum does not double-count.
-    function _execute(ExecuteParams calldata params, Action[] calldata actions, uint256 maxFill, uint256 minFill)
-        internal
-        returns (uint256[3] memory totals, uint256[3] memory rawTotals)
-    {
+    /// @dev `fillAtPar` adds a par fill (`_fillAtPar`) to both totals, before the actions on a sell batch and after
+    /// them on a buy batch. `parReceiver` receives the assets of a par withdrawal.
+    function _execute(
+        ExecuteParams calldata params,
+        Action[] calldata actions,
+        uint256 maxFill,
+        uint256 minFill,
+        bool fillAtPar,
+        address parReceiver
+    ) internal returns (uint256[3] memory totals, uint256[3] memory rawTotals) {
         if (actions.length == 0) revert EmptyActions();
         if (maxFill > type(uint128).max) revert MaxFillTooLarge();
         if (params.deadline != 0 && block.timestamp > params.deadline) {
@@ -153,6 +159,12 @@ abstract contract TenorRouter is ITenorRouter {
             wrongSideBefore = initiatorIsBuyer
                 ? _updatedCredit(actions[0].offer.market, expectedMarketId, initiator)
                 : _MORPHO_MIDNIGHT.debt(expectedMarketId, initiator);
+        }
+
+        if (fillAtPar && !initiatorIsBuyer) {
+            uint256 parUnits =
+                _fillAtPar(actions[0].offer.market, expectedMarketId, initiator, false, maxFill, parReceiver);
+            _addParFill(totals, rawTotals, sideAssetsIndex, parUnits);
         }
 
         for (uint256 i; i < actions.length; i++) {
@@ -217,6 +229,13 @@ abstract contract TenorRouter is ITenorRouter {
             }
         }
 
+        if (fillAtPar && initiatorIsBuyer && totals[fillIndex] < maxFill) {
+            uint256 parUnits = _fillAtPar(
+                actions[0].offer.market, expectedMarketId, initiator, true, maxFill - totals[fillIndex], parReceiver
+            );
+            _addParFill(totals, rawTotals, sideAssetsIndex, parUnits);
+        }
+
         if (totals[fillIndex] < minFill) {
             revert InsufficientFill(totals[fillIndex], minFill);
         }
@@ -256,8 +275,39 @@ abstract contract TenorRouter is ITenorRouter {
         );
     }
 
+    /// @dev Closes up to `maxUnits` of `initiator`'s position in `market` (id `id`, touched) at one asset per unit:
+    /// debt on a buy batch, credit on a sell batch. Returns the units closed, at most `maxUnits`.
+    function _fillAtPar(
+        Market calldata market,
+        bytes32 id,
+        address initiator,
+        bool initiatorIsBuyer,
+        uint256 maxUnits,
+        address receiver
+    ) internal virtual returns (uint256 units);
+
+    /// @dev Returns `maxUnits` capped by `user`'s up-to-date credit and the market's withdrawable assets.
+    function _capWithdrawUnits(Market calldata market, bytes32 id, address user, uint256 maxUnits)
+        internal
+        view
+        returns (uint256)
+    {
+        return UtilsLib.min(UtilsLib.min(maxUnits, _updatedCredit(market, id, user)), _MORPHO_MIDNIGHT.withdrawable(id));
+    }
+
+    function _addParFill(uint256[3] memory totals, uint256[3] memory rawTotals, uint8 sideAssetsIndex, uint256 parUnits)
+        private
+        pure
+    {
+        totals[sideAssetsIndex] += parUnits;
+        totals[RouterLib.FILL_UNITS] += parUnits;
+        rawTotals[sideAssetsIndex] += parUnits;
+        rawTotals[RouterLib.FILL_UNITS] += parUnits;
+    }
+
     function _dispatchMidnightTake(Action calldata action, address initiator, uint8 fillIndex, uint256 remaining)
         internal
+        virtual
         returns (bool, uint256, uint256, uint256, bytes32, bytes memory)
     {
         MidnightTakeData calldata d = action.take;
