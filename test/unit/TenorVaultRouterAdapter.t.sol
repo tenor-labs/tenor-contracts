@@ -448,6 +448,35 @@ contract TenorVaultRouterAdapterTest is Fixtures {
 
     /* PAR WITHDRAWAL */
 
+    /// @dev `lender` buys credit from `borrower2` and withdraws the market's repaid assets with it.
+    function _drainWithdrawable(uint256 units) internal {
+        Offer memory offer = _buyOffer(bytes32(uint256(9)));
+        vm.prank(borrower2);
+        midnight.take(offer, "", units, borrower2, borrower2, address(0), "");
+        vm.prank(lender);
+        midnight.withdraw(market, units, lender, lender);
+    }
+
+    uint256 internal constant BLENDED_PRICE_BELOW = 0.996e18;
+
+    function test_minPriceCoversParWithdrawal() public {
+        _creditWithRepaid();
+        Action[] memory actions = new Action[](1);
+        actions[0] = _sellAction(_buyOffer(bytes32(uint256(3))));
+        ExecuteParams memory params = _params(150e18, 150e18);
+        params.minPrice = BLENDED_PRICE_BELOW;
+
+        uint256 snap = vm.snapshotState();
+        _execute(allocator, params, actions);
+        assertEq(_credit(), 0, "0.99 sale passes a blended 0.996 floor");
+
+        vm.revertToState(snap);
+        _collateralize(borrower2, 2 * OFFER_UNITS);
+        _drainWithdrawable(OFFER_UNITS);
+        vm.expectPartialRevert(ITenorRouter.PriceSlippageExceeded.selector);
+        _execute(allocator, params, actions);
+    }
+
     function test_sellWithdrawsRepaidCreditAtParFirst() public {
         _creditWithRepaid();
         uint256 idleBefore = loanToken.balanceOf(address(vault));

@@ -43,6 +43,7 @@ interface ITenorVaultRouterAdapter is ITenorRouter {
     /// one too.
     /// @dev `maxFill`/`minFill` = `type(uint256).max` resolves to the adapter's credit on a sell batch.
     /// @dev A sell batch first withdraws the adapter's repaid credit at par, up to `maxFill`, then takes the rest.
+    /// The withdrawal counts toward `minFill`, the price bounds and the totals.
     /// @return buyerAssets Total buyer-side asset flow across the batch.
     /// @return sellerAssets Total seller-side asset flow across the batch.
     /// @return units Total market units filled across the batch.

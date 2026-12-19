@@ -5,7 +5,6 @@ pragma solidity 0.8.34;
 import {CoreAdapter} from "@bundler3/adapters/CoreAdapter.sol";
 import {Market} from "@midnight/interfaces/IMidnight.sol";
 import {IdLib} from "@midnight/libraries/IdLib.sol";
-import {UtilsLib} from "@midnight/libraries/UtilsLib.sol";
 import {IVaultV2} from "@vault-v2/interfaces/IVaultV2.sol";
 import {TenorRouter, ExecuteParams, Action, MidnightTakeData} from "../router/TenorRouter.sol";
 import {ITenorRouter} from "../router/interfaces/ITenorRouter.sol";
@@ -85,8 +84,8 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
 
     /* INTERNAL */
 
-    /// @dev Rejects unsupported action fields, resolves sentinels, withdraws repaid credit at par on a sell batch,
-    /// takes the rest; the withdrawal counts toward the fill and the totals.
+    /// @dev Rejects unsupported action fields, resolves sentinels, runs the batch, with a par withdrawal on a sell
+    /// batch.
     function _executeVault(ExecuteParams calldata params, Action[] calldata actions)
         internal
         returns (uint256[3] memory totals, uint256[3] memory rawTotals)
@@ -110,33 +109,23 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
             if (minFill == type(uint256).max) minFill = resolved;
         }
 
-        Market calldata market = actions[0].offer.market;
         bool sell = !_initiatorIsBuyer(actions[0], _midnightAdapter);
-        uint256 withdrawn;
-        if (sell) {
-            withdrawn = _withdrawAtPar(market, maxFill);
-            maxFill -= withdrawn;
-            minFill = UtilsLib.zeroFloorSub(minFill, withdrawn);
-        }
-
-        (totals, rawTotals) = _execute(params, actions, maxFill, minFill);
-
-        totals[RouterLib.FILL_SELLER_ASSETS] += withdrawn;
-        totals[RouterLib.FILL_UNITS] += withdrawn;
-        rawTotals[RouterLib.FILL_SELLER_ASSETS] += withdrawn;
-        rawTotals[RouterLib.FILL_UNITS] += withdrawn;
+        (totals, rawTotals) = _execute(params, actions, maxFill, minFill, sell, _vault);
     }
 
-    /// @dev Withdraws up to `maxUnits` of the MidnightAdapter's repaid credit in `market` to the vault, one asset per
-    /// unit; returns the units withdrawn.
-    function _withdrawAtPar(Market calldata market, uint256 maxUnits) internal returns (uint256 units) {
-        bytes32 id = _MORPHO_MIDNIGHT.touchMarket(market);
-        units = UtilsLib.min(
-            UtilsLib.min(maxUnits, _updatedCredit(market, id, _midnightAdapter)), _MORPHO_MIDNIGHT.withdrawable(id)
-        );
+    /// @dev Withdraws up to `maxUnits` of the MidnightAdapter's repaid credit to the vault. Sell batches only.
+    function _fillAtPar(
+        Market calldata market,
+        bytes32 id,
+        address midnightAdapter,
+        bool,
+        uint256 maxUnits,
+        address vault
+    ) internal override returns (uint256 units) {
+        units = _capWithdrawUnits(market, id, midnightAdapter, maxUnits);
         if (units == 0) return 0;
-        IVaultV2(_vault).deallocate(_midnightAdapter, abi.encode(market), units);
-        emit WithdrawnAtPar(_midnightAdapter, id, units);
+        IVaultV2(vault).deallocate(midnightAdapter, abi.encode(market), units);
+        emit WithdrawnAtPar(midnightAdapter, id, units);
     }
 
     /// @dev `FILL_UNITS` resolves to the MidnightAdapter's up-to-date credit on a sell batch. Buy batches have no

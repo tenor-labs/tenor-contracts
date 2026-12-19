@@ -348,7 +348,7 @@ In `_ratifyRate`, because the user is always the offer maker, the Midnight settl
 |----|----------|-------------|
 | ROUTER-1 | **Fill cap respected** | Aggregate filled amount in the `fillAxis` dimension never exceeds `maxFill`. |
 | ROUTER-2 | **Minimum fill enforced** | Reverts `InsufficientFill` if aggregate fill < `minFill`. |
-| ROUTER-3 | **Price slippage bounds enforced** | Aggregate `totals[sideAssetsIndex] / totals[FILL_UNITS]` must lie in `[minPrice, maxPrice]`. `sideAssetsIndex` is auto-pinned to the batch side via `_initiatorIsBuyer(actions[0], initiator)`. Rounding is taker-adverse (ceil for `maxPrice`, floor for `minPrice`). |
+| ROUTER-3 | **Price slippage bounds enforced** | Aggregate `totals[sideAssetsIndex] / totals[FILL_UNITS]` must lie in `[minPrice, maxPrice]`. `sideAssetsIndex` is auto-pinned to the batch side via `_initiatorIsBuyer(actions[0], initiator)`. Rounding is taker-adverse (ceil for `maxPrice`, floor for `minPrice`). Par fills (ROUTER-15) are included. |
 | ROUTER-4 | **Same market** | Every action's `offer.market` matches `actions[0]`'s. Reverts `InconsistentMarket`. |
 | ROUTER-5 | **Same side** | Every action's `_initiatorIsBuyer(action, initiator)` matches `actions[0]`'s. Reverts `InconsistentSide`. |
 | ROUTER-7 | **ASSETS axis is batch-side** | `fillAxis == ASSETS` resolves to `BUYER_ASSETS` or `SELLER_ASSETS` via `_initiatorIsBuyer(actions[0], initiator)`. Capping on the counterparty's flow is unrepresentable. |
@@ -364,6 +364,7 @@ In `_ratifyRate`, because the user is always the offer maker, the Midnight settl
 | ROUTER-11 | **`executeAndConsume` counts every fill once** | `consumed[initiator][consumeGroup]` is read after execution and advanced by taker-side raw fills. Since the initiator is always the taker, every direct fill is a taker-side fill and is counted. Maker-side fills — reentrant nested fills of the initiator's own resting offers — are counted by Midnight under `consumed[initiator][offer.group]`, so each fill lands exactly once. |
 | ROUTER-12 | **`maxConsumed` aggregate cap** | The counter is accounting, not an atomic in-tx cap. `maxConsumed` bounds `consumed[initiator][consumeGroup]` after the write, reverting `ConsumedCapExceeded` on overfill from front-running or mid-batch interleaving. `maxConsumed` is `uint128`; `type(uint128).max` disables. |
 | ROUTER-14 | **`executeAndConsume` counts only top-level fills** | The consumed advance sums top-level taker fills (`rawTotals`); taker fills settled inside a callback are not counted (complements ROUTER-11, which covers maker-side nested fills). So both the `maxConsumed` cap and the persisted counter undercount nested taker fills — the cap can pass and OCO/self-limit stay incomplete when unknown maker callbacks are in the batch. |
+| ROUTER-15 | **Par fill bounded and counted** | Only `executeWithParFill` and vault sell batches fill at par. `executeWithParFill` withdraws `min(credit, withdrawable, maxFill)` before the actions of a sell batch, and repays `min(debt, maxFill - filled)` after the actions of a buy batch. The par units are added to `totals` and `rawTotals`, as units and as batch-side assets, before the `minFill` and price checks. Added after the formal verification; not formally verified. |
 
 ### Fee Adjuster (src/router/CallbackFeeAdjuster.sol)
 
@@ -382,7 +383,7 @@ Added after the formal verification; not formally verified. Covered by unit test
 |----|----------|-------------|
 | VRA-1 | **Allocator gate** | `vaultExecute` and `vaultExecuteAndConsume` are Bundler3-only and revert `NotAllocator` unless the Bundler3 initiator is an allocator of the MidnightAdapter's parent vault. The vault checked is pinned for the batch: the par withdrawal deallocates from that same vault. The inherited `execute` reverts `MidnightAdapterRequired`. |
 | VRA-2 | **No token custody** | The adapter never holds loan tokens: the MidnightAdapter is the taker, payer and receiver of every take (`takerCallback`, `receiverIfTakerIsSeller` and `feeAdjuster` must be zero), and the par withdrawal goes from Midnight to the vault through `vault.deallocate`. |
-| VRA-3 | **Par withdrawal bounded** | On a sell batch only, the units withdrawn at par are `<= min(credit, withdrawable, maxFill)`, where `credit` is the MidnightAdapter's up-to-date credit and `withdrawable` the market's. They count toward the fill, the totals and the consumed counter. |
+| VRA-3 | **Par withdrawal bounded** | On a sell batch only, the units withdrawn at par are `<= min(credit, withdrawable, maxFill)`, where `credit` is the MidnightAdapter's up-to-date credit and `withdrawable` the market's. They count toward the fill, the price bounds, the totals and the consumed counter. |
 
 ---
 
