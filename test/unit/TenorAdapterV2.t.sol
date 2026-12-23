@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.0;
 
-import {TenorAdapter} from "../../src/bundler/TenorAdapter.sol";
+import {TenorAdapterV2} from "../../src/bundler/TenorAdapterV2.sol";
 import {MigrationRatifier} from "../../src/ratifiers/MigrationRatifier.sol";
 import {IMigrationRatifier} from "../../src/ratifiers/interfaces/IMigrationRatifier.sol";
 import {IMidnightAdapter} from "../../src/bundler/interfaces/IMidnightAdapter.sol";
@@ -20,8 +20,8 @@ import {MockERC20} from "../helpers/mocks/MockERC20.sol";
 import {Oracle} from "../helpers/Oracle.sol";
 import {LIQUIDATION_CURSOR} from "../helpers/MaxLifLib.sol";
 
-contract TenorAdapterTestBase is Fixtures {
-    TenorAdapter internal adapter;
+contract TenorAdapterV2TestBase is Fixtures {
+    TenorAdapterV2 internal adapter;
     Midnight internal midnight;
     IBundler3 internal bundler3;
 
@@ -41,8 +41,8 @@ contract TenorAdapterTestBase is Fixtures {
         midnight.setIsAuthorized(address(adapter), true, user);
     }
 
-    function _deployAdapter() internal virtual returns (TenorAdapter) {
-        return new TenorAdapter(address(bundler3), address(midnight), makeAddr("Ratifier"));
+    function _deployAdapter() internal virtual returns (TenorAdapterV2) {
+        return new TenorAdapterV2(address(bundler3), address(midnight), makeAddr("Ratifier"));
     }
 
     function _makeCall(bytes memory data) internal view returns (Call[] memory calls) {
@@ -51,7 +51,7 @@ contract TenorAdapterTestBase is Fixtures {
     }
 }
 
-abstract contract TenorAdapterMarketTestBase is TenorAdapterTestBase {
+abstract contract TenorAdapterV2MarketTestBase is TenorAdapterV2TestBase {
     MockERC20 internal loanToken;
     MockERC20 internal collateralToken;
     Oracle internal oracle;
@@ -88,20 +88,20 @@ abstract contract TenorAdapterMarketTestBase is TenorAdapterTestBase {
     }
 }
 
-contract TenorAdapterConstructorTest is TenorAdapterTestBase {
+contract TenorAdapterV2ConstructorTest is TenorAdapterV2TestBase {
     function test_constructor_revertsZeroRatifier() public {
         vm.expectRevert(ErrorsLib.ZeroAddress.selector);
-        new TenorAdapter(address(bundler3), address(midnight), address(0));
+        new TenorAdapterV2(address(bundler3), address(midnight), address(0));
     }
 
     function test_constructor_setsRatifier() public {
         address ratifier = makeAddr("RealRatifier");
-        TenorAdapter fresh = new TenorAdapter(address(bundler3), address(midnight), ratifier);
+        TenorAdapterV2 fresh = new TenorAdapterV2(address(bundler3), address(midnight), ratifier);
         assertEq(address(fresh.RATIFIER()), ratifier);
     }
 }
 
-contract TenorAdapterSetConsumedTest is TenorAdapterTestBase {
+contract TenorAdapterV2SetConsumedTest is TenorAdapterV2TestBase {
     bytes32 internal constant GROUP = keccak256("test-group");
     uint128 internal constant AMOUNT = 100e18;
 
@@ -171,7 +171,7 @@ contract TenorAdapterSetConsumedTest is TenorAdapterTestBase {
 /// @dev Regression tests for audit M-04: `midnightSupplyCollateral` must pin `onBehalf` to
 ///      `initiator()` so an attacker cannot activate bitmap slots on a victim's market via
 ///      the adapter authorization.
-contract TenorAdapterSupplyCollateralTest is TenorAdapterMarketTestBase {
+contract TenorAdapterV2SupplyCollateralTest is TenorAdapterV2MarketTestBase {
     uint256 internal constant SUPPLY = 1e18;
 
     function _supplyCall(uint256 assets) internal view returns (Call[] memory) {
@@ -234,7 +234,7 @@ contract TenorAdapterSupplyCollateralTest is TenorAdapterMarketTestBase {
 
 /// @dev Regression tests: `midnightRepay` must pin `onBehalf` to `initiator()` so an attacker
 ///      cannot trigger a 1-wei repay on a victim's market via the adapter authorization.
-contract TenorAdapterRepayTest is TenorAdapterMarketTestBase {
+contract TenorAdapterV2RepayTest is TenorAdapterV2MarketTestBase {
     uint256 internal constant REPAY_UNITS = 1;
 
     function _repayCall(uint256 assets, uint256 debt) internal view returns (Call[] memory) {
@@ -298,7 +298,7 @@ contract TenorAdapterRepayTest is TenorAdapterMarketTestBase {
 /// @dev `midnightWithdraw`/`midnightWithdrawCollateral` forward a caller-chosen `receiver`: an
 ///      external address delivers funds straight to the user, while `address(this)` keeps them on
 ///      the adapter for a following bundle action.
-contract TenorAdapterWithdrawTest is TenorAdapterMarketTestBase {
+contract TenorAdapterV2WithdrawTest is TenorAdapterV2MarketTestBase {
     address internal receiver;
 
     uint256 internal constant AMOUNT = 1e18;
@@ -370,7 +370,7 @@ contract TenorAdapterWithdrawTest is TenorAdapterMarketTestBase {
     }
 }
 
-contract TenorAdapterMigrationParamsTest is TenorAdapterTestBase {
+contract TenorAdapterV2MigrationParamsTest is TenorAdapterV2TestBase {
     MigrationRatifier internal ratifier;
 
     address internal callback;
@@ -386,7 +386,7 @@ contract TenorAdapterMigrationParamsTest is TenorAdapterTestBase {
         ratePolicy = makeAddr("RatePolicy");
     }
 
-    function _deployAdapter() internal override returns (TenorAdapter) {
+    function _deployAdapter() internal override returns (TenorAdapterV2) {
         ratifier = new MigrationRatifier(
             address(midnight),
             makeAddr("BorrowMidnightRenewalCallback"),
@@ -397,7 +397,7 @@ contract TenorAdapterMigrationParamsTest is TenorAdapterTestBase {
             makeAddr("LendMidnightRenewalCallback"),
             address(this)
         );
-        return new TenorAdapter(address(bundler3), address(midnight), address(ratifier));
+        return new TenorAdapterV2(address(bundler3), address(midnight), address(ratifier));
     }
 
     function _params() internal view returns (IMigrationRatifier.UserMigrationParams memory) {
@@ -552,7 +552,7 @@ contract TenorAdapterMigrationParamsTest is TenorAdapterTestBase {
     }
 }
 
-abstract contract TenorAdapterPositionTestBase is TenorAdapterMarketTestBase {
+abstract contract TenorAdapterV2PositionTestBase is TenorAdapterV2MarketTestBase {
     address internal maker;
     MockAcceptAllRatifier internal ratifier;
 
@@ -588,7 +588,7 @@ abstract contract TenorAdapterPositionTestBase is TenorAdapterMarketTestBase {
     }
 }
 
-contract TenorAdapterRepayResolutionTest is TenorAdapterPositionTestBase {
+contract TenorAdapterV2RepayResolutionTest is TenorAdapterV2PositionTestBase {
     function setUp() public override {
         super.setUp();
 
@@ -649,7 +649,7 @@ contract TenorAdapterRepayResolutionTest is TenorAdapterPositionTestBase {
     }
 }
 
-contract TenorAdapterWithdrawCreditTest is TenorAdapterPositionTestBase {
+contract TenorAdapterV2WithdrawCreditTest is TenorAdapterV2PositionTestBase {
     address internal receiver;
 
     function setUp() public override {
