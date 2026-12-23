@@ -7,7 +7,7 @@ import {Offer} from "@midnight/interfaces/IMidnight.sol";
 import {MAX_TICK, TickLib} from "@midnight/libraries/TickLib.sol";
 import {UtilsLib} from "@midnight/libraries/UtilsLib.sol";
 import {DEFAULT_TICK_SPACING, WAD} from "@midnight/libraries/ConstantsLib.sol";
-import {TenorAdapter} from "../../src/bundler/TenorAdapter.sol";
+import {TenorAdapterV2} from "../../src/bundler/TenorAdapterV2.sol";
 import {ITenorRouter} from "../../src/router/interfaces/ITenorRouter.sol";
 import {ExecuteParams, Action, FillAxis} from "../../src/router/TenorRouter.sol";
 import {Fixtures} from "../helpers/Fixtures.sol";
@@ -22,7 +22,7 @@ contract ExecuteWithParFillTest is MidnightWithdrawableTestBase, Fixtures {
     uint256 internal constant OFFERED = OFFER_1 + OFFER_2;
 
     IBundler3 internal bundler3;
-    TenorAdapter internal adapter;
+    TenorAdapterV2 internal adapter;
     address internal maker1 = makeAddr("maker1");
     address internal maker2 = makeAddr("maker2");
     uint256 internal tick;
@@ -30,7 +30,7 @@ contract ExecuteWithParFillTest is MidnightWithdrawableTestBase, Fixtures {
     function setUp() public override {
         super.setUp();
         bundler3 = deployBundler3();
-        adapter = new TenorAdapter(address(bundler3), address(midnight), makeAddr("ratifier"));
+        adapter = new TenorAdapterV2(address(bundler3), address(midnight), makeAddr("ratifier"));
         tick = TickLib.priceToTick(0.96e18, DEFAULT_TICK_SPACING);
 
         _take(_offer(market), DEBT, borrower);

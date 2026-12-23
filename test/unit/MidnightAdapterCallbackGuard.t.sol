@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.0;
 
-import {TenorAdapter} from "../../src/bundler/TenorAdapter.sol";
+import {TenorAdapterV2} from "../../src/bundler/TenorAdapterV2.sol";
 import {IMidnightAdapter} from "../../src/bundler/interfaces/IMidnightAdapter.sol";
 import {Midnight} from "@midnight/Midnight.sol";
 import {enableDefaultLltvs} from "../helpers/LltvHelper.sol";
@@ -17,7 +17,7 @@ import {Fixtures} from "../helpers/Fixtures.sol";
 ///         reentering hook; it guards on `msg.sender == MIDNIGHT` and `caller == address(this)`, so
 ///         only a flash loan the adapter itself originated can reenter the bundler.
 contract MidnightAdapterCallbackGuardTest is Fixtures {
-    TenorAdapter internal adapter;
+    TenorAdapterV2 internal adapter;
     Midnight internal midnight;
     IBundler3 internal bundler3;
 
@@ -33,7 +33,7 @@ contract MidnightAdapterCallbackGuardTest is Fixtures {
         midnight = new Midnight();
         enableDefaultLltvs(midnight);
         bundler3 = deployBundler3();
-        adapter = new TenorAdapter(address(bundler3), address(midnight), makeAddr("Ratifier"));
+        adapter = new TenorAdapterV2(address(bundler3), address(midnight), makeAddr("Ratifier"));
 
         CollateralParams[] memory collaterals = new CollateralParams[](0);
         emptyMarket = Market({

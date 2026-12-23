@@ -2,7 +2,7 @@
 pragma solidity ^0.8.0;
 
 import {AuthorizationAdapter} from "../../src/bundler/AuthorizationAdapter.sol";
-import {TenorAdapter} from "../../src/bundler/TenorAdapter.sol";
+import {TenorAdapterV2} from "../../src/bundler/TenorAdapterV2.sol";
 import {MarketMakingPolicyAdapter} from "../../src/bundler/MarketMakingPolicyAdapter.sol";
 import {MarketMakingPolicy} from "../../src/ratifiers/policies/MarketMakingPolicy.sol";
 import {IMarketMakingPolicy} from "../../src/ratifiers/interfaces/IMarketMakingPolicy.sol";
@@ -14,11 +14,11 @@ import {Fixtures} from "../helpers/Fixtures.sol";
 
 /// @title AuthorizationAdapterIntegration
 /// @notice End-to-end model: user permanently authorizes ONLY AuthorizationAdapter, and
-///         every bundle grants / uses / revokes TenorAdapter atomically inside a single Bundler3
+///         every bundle grants / uses / revokes TenorAdapterV2 atomically inside a single Bundler3
 ///         multicall (issue #374).
 contract AuthorizationAdapterIntegrationTest is Fixtures {
     AuthorizationAdapter internal authAdapter;
-    TenorAdapter internal tenorAdapter;
+    TenorAdapterV2 internal tenorAdapter;
     Midnight internal midnight;
     IBundler3 internal bundler3;
 
@@ -34,7 +34,7 @@ contract AuthorizationAdapterIntegrationTest is Fixtures {
         enableDefaultLltvs(midnight);
         bundler3 = deployBundler3();
         authAdapter = new AuthorizationAdapter(address(bundler3), address(midnight));
-        tenorAdapter = new TenorAdapter(address(bundler3), address(midnight), makeAddr("Ratifier"));
+        tenorAdapter = new TenorAdapterV2(address(bundler3), address(midnight), makeAddr("Ratifier"));
 
         vm.prank(user);
         midnight.setIsAuthorized(address(authAdapter), true, user);
@@ -48,7 +48,7 @@ contract AuthorizationAdapterIntegrationTest is Fixtures {
         return _call(address(tenorAdapter), abi.encodeCall(tenorAdapter.midnightSetConsumed, (group, amount)));
     }
 
-    /* ───────── baseline: TenorAdapter has no permanent auth ───────── */
+    /* ───────── baseline: TenorAdapterV2 has no permanent auth ───────── */
 
     function test_tenorAdapterHasNoPermanentAuth() public view {
         assertFalse(midnight.isAuthorized(user, address(tenorAdapter)));
@@ -99,7 +99,7 @@ contract AuthorizationAdapterIntegrationTest is Fixtures {
     }
 
     /// @dev Matches the issue's scope expansion: grant, use, and revoke multiple distinct
-    ///      adapters (TenorAdapter + callbacks + renewal) in one bundle.
+    ///      adapters (TenorAdapterV2 + callbacks + renewal) in one bundle.
     function test_grantOpRevoke_multipleAdaptersInOneBundle() public {
         address phantomCallback = makeAddr("PhantomCallback");
 
