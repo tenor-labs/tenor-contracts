@@ -230,13 +230,15 @@ Stateless, view-only contracts that cap `takeUnits` before dispatch. There is on
 - **Par withdrawal** - A sell batch first withdraws the `MidnightAdapter`'s repaid credit to the vault at one asset per unit (`vault.deallocate`), up to `maxFill`, and only sells the rest to offers. The withdrawal counts toward the fill, the price bounds, the totals and `vaultExecuteAndConsume`'s counter, and emits `WithdrawnAtPar`.
 - **Consume** - `vaultExecuteAndConsume` writes the `MidnightAdapter`'s `consumed` counter through `MidnightAdapter.setConsumed`.
 
+`VaultAuthorizationAdapter` is a separate standalone adapter for ratifying a Vault V2 `MidnightAdapter`'s offer roots (`midnightAdapterRatifierSetIsRootRatified`) on behalf of the bundle initiator. The ratifier and the `MidnightAdapter` are passed per call. The ratifier requires the initiator to be an allocator of the parent vault, or a sentinel when unratifying, and to have authorized this adapter on Morpho Midnight. Its action lives in `VaultAuthorizationAdapterBase`.
+
 ---
 
 ## Project Structure
 
 ```
 src/
-├── bundler/                         # Bundler3 adapters (TenorAdapter, AuthorizationAdapter, MarketMakingPolicyAdapter, TenorVaultRouterAdapter)
+├── bundler/                         # Bundler3 adapters (TenorAdapter, AuthorizationAdapter, MarketMakingPolicyAdapter, TenorVaultRouterAdapter, VaultAuthorizationAdapter)
 ├── callbacks/                       # Stateless take callbacks (10 types)
 ├── factories/                       # CREATE2 deployment factories
 ├── gates/                           # Access control gates
@@ -269,6 +271,7 @@ The following were **outside the formal scope** of the security audits:
 - The clamp contracts in `src/router/clamps/` — optional, opt-in per action and inactive unless an `action.clamp` address is supplied.
 - `MidnightWithdrawableCallback` — added after the security reviews in `audits/` and the formal verification report in `certora/README.md`; its properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§4l).
 - `TenorVaultRouterAdapter` — added after the security reviews in `audits/` and the formal verification report in `certora/README.md`; its properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§7, Vault Adapter).
+- `VaultAuthorizationAdapter` — added after the security reviews in `audits/` and the formal verification report in `certora/README.md`; its properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§7, Vault Authorization Adapter).
 - `TenorAdapter.executeWithParFill` and the router's `_fillAtPar` step — added after the security reviews in `audits/`; their properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§7, ROUTER-15).
 - `CallbackFeeAdjuster` — fees are disabled at launch (`feeAdjuster` is pinned to `address(0)`) and this contract is not instantiated by any deployment.
 
