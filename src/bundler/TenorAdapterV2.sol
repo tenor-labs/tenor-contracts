@@ -8,9 +8,9 @@ import {MigrationRatifierAdapterBase} from "./MigrationRatifierAdapterBase.sol";
 import {TenorRouterAdapterBase} from "./TenorRouterAdapterBase.sol";
 import {TenorRouter} from "../router/TenorRouter.sol";
 
-/// @title TenorAdapter
+/// @title TenorAdapterV2
 /// @notice Bundler3 adapter composing Midnight ops, ratifier params config, and TenorRouter batches.
-contract TenorAdapter is MidnightAdapterBase, MigrationRatifierAdapterBase, TenorRouterAdapterBase {
+contract TenorAdapterV2 is MidnightAdapterBase, MigrationRatifierAdapterBase, TenorRouterAdapterBase {
     constructor(address bundler3, address morphoMidnight, address ratifier)
         CoreAdapter(bundler3)
         MidnightAdapterBase(morphoMidnight)

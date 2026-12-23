@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.0;
 
-import {TenorAdapter} from "../../src/bundler/TenorAdapter.sol";
+import {TenorAdapterV2} from "../../src/bundler/TenorAdapterV2.sol";
 import {ExecuteParams, FillAxis, Action, MidnightTakeData} from "../../src/router/TenorRouter.sol";
 import {Midnight} from "@midnight/Midnight.sol";
 import {enableDefaultLltvs} from "../helpers/LltvHelper.sol";
@@ -25,7 +25,7 @@ import {LIQUIDATION_CURSOR} from "../helpers/MaxLifLib.sol";
 ///         must not clear the loanToken -> Midnight allowance the in-flight flash loan still needs
 ///         for its final repayment pull.
 contract FlashLoanReenterExecuteTest is Fixtures {
-    TenorAdapter internal adapter;
+    TenorAdapterV2 internal adapter;
     Midnight internal midnight;
     IBundler3 internal bundler3;
 
@@ -59,7 +59,7 @@ contract FlashLoanReenterExecuteTest is Fixtures {
         midnight.setIsAuthorized(address(ecrecoverRatifier), true, maker);
 
         bundler3 = deployBundler3();
-        adapter = new TenorAdapter(address(bundler3), address(midnight), makeAddr("Ratifier"));
+        adapter = new TenorAdapterV2(address(bundler3), address(midnight), makeAddr("Ratifier"));
 
         vm.prank(taker);
         midnight.setIsAuthorized(address(adapter), true, taker);

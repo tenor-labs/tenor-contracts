@@ -9,6 +9,7 @@ interface ITenorVaultRouterAdapter is ITenorRouter {
     // EVENTS
 
     /// @notice A sell batch withdrew `units` of `midnightAdapter`'s repaid credit in `marketId` to the vault at par.
+    /// @dev Emitted before the batch's `BatchExecuted`, whose totals include these units.
     event WithdrawnAtPar(address indexed midnightAdapter, bytes32 indexed marketId, uint256 units);
 
     // ERRORS
@@ -38,7 +39,8 @@ interface ITenorVaultRouterAdapter is ITenorRouter {
     /// @notice Executes a batch with `midnightAdapter` as the Midnight taker for every action.
     /// @dev The Bundler3 initiator must be an allocator of `midnightAdapter`'s parent vault, and this adapter must be
     /// one too.
-    /// @dev `maxFill`/`minFill` = `type(uint256).max` resolves to the adapter's credit on a sell batch.
+    /// @dev `maxFill`/`minFill` = `type(uint256).max` resolves to the adapter's credit on a `FillAxis.UNITS` sell
+    /// batch, and reverts `SentinelNotSupported` otherwise.
     /// @dev A sell batch first withdraws the adapter's repaid credit at par, up to `maxFill`, then takes the rest.
     /// The withdrawal counts toward `minFill`, the price bounds and the totals.
     /// @return buyerAssets Total buyer-side asset flow across the batch.

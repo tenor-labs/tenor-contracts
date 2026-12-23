@@ -41,7 +41,7 @@ struct ExecuteParams {
 }
 
 /// @notice The Midnight take parameters carried by each `Action`.
-/// @dev If `takerCallback` reenters Bundler3 (e.g. `TenorAdapter`), at most one such action may execute per
+/// @dev If `takerCallback` reenters Bundler3 (e.g. `TenorAdapterV2`), at most one such action may execute per
 /// top-level `Bundler3.multicall` `Call` entry; see `MidnightAdapterBase._midnightCallback`.
 /// @dev With `Action.allowRevert = true`, follow-up reentrant actions in the same batch silently no-op with
 /// `IncorrectReenterHash` instead of failing the call.
