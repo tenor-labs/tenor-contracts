@@ -70,22 +70,21 @@ contract MidnightBorrowRenewalAdapter is MidnightRenewalAdapterBase {
         if (exitActions.length != 0) {
             require(IdLib.toId(exitActions[0].offer.market) == sourceId, WrongMarket());
             require(exitParams.fillAxis == FillAxis.UNITS, WrongFillAxis());
-            _execute(exitParams, exitActions, repayUnits, UtilsLib.min(exitParams.minFill, repayUnits));
+            _execute(
+                exitParams, exitActions, repayUnits, UtilsLib.min(exitParams.minFill, repayUnits), false, address(0)
+            );
         }
 
         // Reverts by underflow if the exit batch was not on the source market's repay side.
         uint256 closed = debtBefore - _MORPHO_MIDNIGHT.debt(sourceId, borrower);
-        if (closed < repayUnits) {
-            SafeERC20.forceApprove(loanToken, address(_MORPHO_MIDNIGHT), type(uint256).max);
-            _MORPHO_MIDNIGHT.repay(sourceMarket, repayUnits - closed, borrower, address(0), "");
-        }
+        if (closed < repayUnits) _fillAtPar(sourceMarket, sourceId, borrower, true, repayUnits - closed, address(0));
 
         uint256 spent = balanceBefore - loanToken.balanceOf(address(this));
 
         _MORPHO_MIDNIGHT.transferCollaterals(sourceMarket, targetMarket, borrower, sourceId, debtBefore, repayUnits);
 
         (uint256[3] memory borrowed, uint256[3] memory borrowedRaw) =
-            _execute(borrowParams, borrowActions, spent, spent);
+            _execute(borrowParams, borrowActions, spent, spent, false, address(0));
         _consume(consumeGroup, maxConsumed, borrowedRaw[RouterLib.FILL_SELLER_ASSETS]);
 
         if (maxForwardRate != type(int256).max) {
@@ -99,5 +98,17 @@ contract MidnightBorrowRenewalAdapter is MidnightRenewalAdapterBase {
         uint256 balanceAfter = loanToken.balanceOf(address(this));
         require(balanceAfter >= balanceBefore, LoanBalanceDecreased());
         require(balanceAfter <= balanceBefore, LoanBalanceIncreased());
+    }
+
+    /// @dev Repays up to `maxUnits` of `borrower`'s debt from this adapter's loan token balance.
+    function _fillAtPar(Market calldata market, bytes32 id, address borrower, bool, uint256 maxUnits, address)
+        internal
+        override
+        returns (uint256 units)
+    {
+        units = UtilsLib.min(maxUnits, _MORPHO_MIDNIGHT.debt(id, borrower));
+        if (units == 0) return 0;
+        SafeERC20.forceApprove(IERC20(market.loanToken), address(_MORPHO_MIDNIGHT), type(uint256).max);
+        _MORPHO_MIDNIGHT.repay(market, units, borrower, address(0), "");
     }
 }

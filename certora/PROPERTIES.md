@@ -15,6 +15,7 @@
 - 3 supply/withdraw callbacks (`MidnightSupplyCollateralCallback`, `MidnightSupplyVaultSharesCallback`, `MidnightWithdrawVaultSharesCallback`)
 - `MidnightWithdrawableCallback` — standing par BUY offer over a market's withdrawable (offer maker, ratifier and callback in one contract)
 - `TenorRouter.sol` — batch execution
+- `TenorVaultRouterAdapter.sol` — TenorRouter batches for a Vault V2, with its MidnightAdapter as the taker
 - `MidnightLib.sol` — view helpers for clamp health checks
 - Clamp contracts (`src/router/clamps/`)
 - `DelayedLiquidationGate.sol`, `VaultV2AllowlistGate.sol`, `MidnightAllowlistGate.sol`
@@ -347,7 +348,7 @@ In `_ratifyRate`, because the user is always the offer maker, the Midnight settl
 |----|----------|-------------|
 | ROUTER-1 | **Fill cap respected** | Aggregate filled amount in the `fillAxis` dimension never exceeds `maxFill`. |
 | ROUTER-2 | **Minimum fill enforced** | Reverts `InsufficientFill` if aggregate fill < `minFill`. |
-| ROUTER-3 | **Price slippage bounds enforced** | Aggregate `totals[sideAssetsIndex] / totals[FILL_UNITS]` must lie in `[minPrice, maxPrice]`. `sideAssetsIndex` is auto-pinned to the batch side via `_initiatorIsBuyer(actions[0], initiator)`. Rounding is taker-adverse (ceil for `maxPrice`, floor for `minPrice`). |
+| ROUTER-3 | **Price slippage bounds enforced** | Aggregate `totals[sideAssetsIndex] / totals[FILL_UNITS]` must lie in `[minPrice, maxPrice]`. `sideAssetsIndex` is auto-pinned to the batch side via `_initiatorIsBuyer(actions[0], initiator)`. Rounding is taker-adverse (ceil for `maxPrice`, floor for `minPrice`). Par fills (ROUTER-15) are included. |
 | ROUTER-4 | **Same market** | Every action's `offer.market` matches `actions[0]`'s. Reverts `InconsistentMarket`. |
 | ROUTER-5 | **Same side** | Every action's `_initiatorIsBuyer(action, initiator)` matches `actions[0]`'s. Reverts `InconsistentSide`. |
 | ROUTER-7 | **ASSETS axis is batch-side** | `fillAxis == ASSETS` resolves to `BUYER_ASSETS` or `SELLER_ASSETS` via `_initiatorIsBuyer(actions[0], initiator)`. Capping on the counterparty's flow is unrepresentable. |
@@ -363,6 +364,7 @@ In `_ratifyRate`, because the user is always the offer maker, the Midnight settl
 | ROUTER-11 | **`executeAndConsume` counts every fill once** | `consumed[initiator][consumeGroup]` is read after execution and advanced by taker-side raw fills. Since the initiator is always the taker, every direct fill is a taker-side fill and is counted. Maker-side fills — reentrant nested fills of the initiator's own resting offers — are counted by Midnight under `consumed[initiator][offer.group]`, so each fill lands exactly once. |
 | ROUTER-12 | **`maxConsumed` aggregate cap** | The counter is accounting, not an atomic in-tx cap. `maxConsumed` bounds `consumed[initiator][consumeGroup]` after the write, reverting `ConsumedCapExceeded` on overfill from front-running or mid-batch interleaving. `maxConsumed` is `uint128`; `type(uint128).max` disables. |
 | ROUTER-14 | **`executeAndConsume` counts only top-level fills** | The consumed advance sums top-level taker fills (`rawTotals`); taker fills settled inside a callback are not counted (complements ROUTER-11, which covers maker-side nested fills). So both the `maxConsumed` cap and the persisted counter undercount nested taker fills — the cap can pass and OCO/self-limit stay incomplete when unknown maker callbacks are in the batch. |
+| ROUTER-15 | **Par fill bounded and counted** | Only `executeWithParFill` and vault sell batches fill at par. `executeWithParFill` withdraws `min(credit, withdrawable, maxFill)` before the actions of a sell batch, and repays `min(debt, maxFill - filled)` after the actions of a buy batch. The par units are added to `totals` and `rawTotals`, as units and as batch-side assets, before the `minFill` and price checks. Added after the formal verification; not formally verified. |
 
 ### Fee Adjuster (src/router/CallbackFeeAdjuster.sol)
 
@@ -372,6 +374,16 @@ In `_ratifyRate`, because the user is always the offer maker, the Midnight settl
 | ADJUSTER-2 | **`beforeDispatch` never overshoots in effective space** | For the fill dimension where the callback fee lands (buyer dim with `!offer.buy`, seller dim with `offer.buy`), the returned `takeUnits` satisfies `effectiveAmount(takeUnits) <= remainingBudget`. Achieved by inverting against the dominant (worst-case) per-unit price composing Midnight's forward price with Tenor's effective price: MAX for buyer, MIN for seller. For other fill dimensions, the adjuster delegates to `RouterLib.budgetToUnits`' tight inversion (ROUTER-10). |
 | ADJUSTER-3 | **`afterDispatch` matches the callback's onchain fee** | For the configured `feeRate` and `FeeFormula`, `afterDispatch` returns exactly the fee the corresponding callback charges onchain. INTEREST uses `CallbackLib.{buyer,seller}FeeFromTick`; PERCENTAGE uses `CallbackLib.percentageFee`. If the adjuster's config drifts from the callback's config, tracking drifts — but no funds move (the adjuster is view-only and the router books only in the taker-worsening direction). |
 | ADJUSTER-4 | **`beforeDispatch` is orientation-aware** | The initiator is always the taker, so the settlement fee is folded into the price for the taker-side fill dimension (`(fillIndex == FILL_BUYER_ASSETS) != offer.buy`). The PERCENTAGE seller inverse matches Midnight's seller-receipt forward rounding — down for BUY (taker-seller), up for SELL (maker-seller) — so the cap never overshoots `remainingBudget` (would cause post-dispatch `FillOvershoot`). |
+
+### Vault Adapter (src/bundler/TenorVaultRouterAdapter.sol)
+
+Added after the formal verification; not formally verified. Covered by unit tests against a real VaultV2 and MidnightAdapter.
+
+| ID | Property | Description |
+|----|----------|-------------|
+| VRA-1 | **Allocator gate** | `vaultExecute` and `vaultExecuteAndConsume` are Bundler3-only and revert `NotAllocator` unless the Bundler3 initiator is an allocator of the MidnightAdapter's parent vault. The vault checked is pinned for the batch: the par withdrawal deallocates from that same vault. The inherited `execute` reverts `MidnightAdapterRequired`. |
+| VRA-2 | **No token custody** | The adapter never holds loan tokens: the MidnightAdapter is the taker, payer and receiver of every take (`takerCallback`, `receiverIfTakerIsSeller` and `feeAdjuster` must be zero), and the par withdrawal goes from Midnight to the vault through `vault.deallocate`. |
+| VRA-3 | **Par withdrawal bounded** | On a sell batch only, the units withdrawn at par are `<= min(credit, withdrawable, maxFill)`, where `credit` is the MidnightAdapter's up-to-date credit and `withdrawable` the market's. They count toward the fill, the price bounds, the totals and the consumed counter. |
 
 ---
 
@@ -511,6 +523,7 @@ The router does **not** validate its input. If input is malformed, no execution 
 | **P1** | CLAMP-1..4 | Clamp correctness — safety, tightness, no-revert, source exhaustion | Tested |
 | **P1** | ROUTER-1..5, ROUTER-7, ROUTER-8 | Fill/slippage enforcement, same market/side batch invariants, taker-pinned ASSETS axis, allow-revert handling | Pre-existing + new (4/5/7 tested in PR #465) |
 | **P1** | ADJUSTER-1, ADJUSTER-2, ADJUSTER-3 | Fee adjuster: monotonic tightening, conservative `beforeDispatch` cap, `afterDispatch` matches callback | Tested |
+| **P1** | VRA-1..3 | Vault adapter: allocator gate with the vault pinned, no token custody, par withdrawal bounded | Tested |
 | **P1** | ML-1 | MidnightLib mirrors isHealthy — clamp health checks use correct formula | Gap |
 | **P1** | ORCH-1 [✅](./specs/ratifier/valid_state.spec#L5-L11), ORCH-2 [✅](./specs/ratifier/valid_state.spec#L13-L18), ORCH-3 [✅](./specs/ratifier/unit.spec#L6-L24), ORCH-14 [✅](./specs/ratifier/highlevel.spec#L63-L88), ORCH-15 [✅](./specs/ratifier/unit.spec#L26-L52) | Fee config bounds, layering, market ID selection, and migration-group isolation | Tested (ORCH-14: Gap, ORCH-15: By inspection) |
 | **P1** | ORCH-NEW-6..8 [✅](./specs/ratifier/revert.spec#L20-L36) | Ratifier `isRatified` guards — seller-receiver pinning, reserved group namespace, 64-byte `ratifierData` length | By inspection |

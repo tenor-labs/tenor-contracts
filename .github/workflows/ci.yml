@@ -24,5 +24,14 @@ jobs:
       - name: Build src and check contract sizes (EIP-170)
         run: forge build src --sizes
 
+      # forge v1.7.1 does not know solc 0.8.37, which the test-only MidnightAdapter pins.
+      - name: Install solc 0.8.37
+        run: |
+          mkdir -p ~/.svm/0.8.37
+          curl -fsSL -o ~/.svm/0.8.37/solc-0.8.37 \
+            https://binaries.soliditylang.org/linux-amd64/solc-linux-amd64-v0.8.37+commit.f401782d
+          echo "5de843c2c93563cc66425c99a4fb13fdbf32b4c4ae07469480faaf126e14404a  $HOME/.svm/0.8.37/solc-0.8.37" | sha256sum -c -
+          chmod +x ~/.svm/0.8.37/solc-0.8.37
+
       - name: Run tests
         run: forge test

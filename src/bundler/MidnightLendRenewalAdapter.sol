@@ -65,11 +65,7 @@ contract MidnightLendRenewalAdapter is MidnightRenewalAdapterBase {
         uint256 balanceBefore = loanToken.balanceOf(address(this));
 
         // Par is the lender's best exit price, so the pool is drawn before any credit is sold.
-        uint256 closed = UtilsLib.min(
-            withdrawUnits,
-            UtilsLib.min(_MORPHO_MIDNIGHT.withdrawable(sourceId), _updatedCredit(sourceMarket, sourceId, lender))
-        );
-        if (closed != 0) _MORPHO_MIDNIGHT.withdraw(sourceMarket, closed, lender, address(this));
+        uint256 closed = _fillAtPar(sourceMarket, sourceId, lender, false, withdrawUnits, address(this));
 
         if (exitActions.length != 0) {
             require(IdLib.toId(exitActions[0].offer.market) == sourceId, WrongMarket());
@@ -82,7 +78,7 @@ contract MidnightLendRenewalAdapter is MidnightRenewalAdapterBase {
                 if (maxFill == type(uint256).max) maxFill = credit;
                 if (minFill == type(uint256).max) minFill = credit;
             }
-            (uint256[3] memory sold,) = _execute(exitParams, exitActions, maxFill, minFill);
+            (uint256[3] memory sold,) = _execute(exitParams, exitActions, maxFill, minFill, false, address(0));
             closed += sold[RouterLib.FILL_UNITS];
         }
 
@@ -90,7 +86,8 @@ contract MidnightLendRenewalAdapter is MidnightRenewalAdapterBase {
 
         uint256 proceeds = loanToken.balanceOf(address(this)) - balanceBefore;
 
-        (uint256[3] memory lent, uint256[3] memory lentRaw) = _execute(lendParams, lendActions, proceeds, proceeds);
+        (uint256[3] memory lent, uint256[3] memory lentRaw) =
+            _execute(lendParams, lendActions, proceeds, proceeds, false, address(0));
         _consume(consumeGroup, maxConsumed, lentRaw[RouterLib.FILL_BUYER_ASSETS]);
 
         if (minForwardRate != type(int256).min) {
@@ -101,5 +98,16 @@ contract MidnightLendRenewalAdapter is MidnightRenewalAdapterBase {
         }
 
         require(loanToken.balanceOf(address(this)) <= balanceBefore, LoanBalanceIncreased());
+    }
+
+    /// @dev Withdraws up to `maxUnits` of `lender`'s credit to `receiver`, capped at the market's withdrawable assets.
+    function _fillAtPar(Market calldata market, bytes32 id, address lender, bool, uint256 maxUnits, address receiver)
+        internal
+        override
+        returns (uint256 units)
+    {
+        units = _capWithdrawUnits(market, id, lender, maxUnits);
+        if (units == 0) return 0;
+        _MORPHO_MIDNIGHT.withdraw(market, units, lender, receiver);
     }
 }
