@@ -230,13 +230,15 @@ Stateless, view-only contracts that cap `takeUnits` before dispatch. There is on
 - **Par withdrawal** - A sell batch first withdraws the `MidnightAdapter`'s repaid credit to the vault at one asset per unit (`vault.deallocate`), up to `maxFill`, and only sells the rest to offers. The withdrawal counts toward the fill, the price bounds, the totals and `vaultExecuteAndConsume`'s counter, and emits `WithdrawnAtPar`.
 - **Consume** - `vaultExecuteAndConsume` writes the `MidnightAdapter`'s `consumed` counter through `MidnightAdapter.setConsumed`.
 
+`VaultAuthorizationAdapter` is a separate standalone adapter for ratifying a Vault V2 `MidnightAdapter`'s offer roots (`midnightAdapterRatifierSetIsRootRatified`) on behalf of the bundle initiator. The ratifier and the `MidnightAdapter` are passed per call. The ratifier requires the initiator to be an allocator of the parent vault, or a sentinel when unratifying, and to have authorized this adapter on Morpho Midnight. Its action lives in `VaultAuthorizationAdapterBase`.
+
 ---
 
 ## Project Structure
 
 ```
 src/
-├── bundler/                         # Bundler3 adapters (TenorAdapterV2, AuthorizationAdapter, MarketMakingPolicyAdapter, TenorVaultRouterAdapter)
+├── bundler/                         # Bundler3 adapters (TenorAdapterV2, AuthorizationAdapter, MarketMakingPolicyAdapter, TenorVaultRouterAdapter, VaultAuthorizationAdapter)
 ├── callbacks/                       # Stateless take callbacks (10 types)
 ├── factories/                       # CREATE2 deployment factories
 ├── gates/                           # Access control gates
@@ -269,6 +271,7 @@ Each report in [`audits/`](audits) lists the files and the commit it covers. The
 - `MidnightWithdrawableClamp` — added after the July 2026 reviews, which cover the other clamps in `src/router/clamps/`. Clamps are optional, opt-in per action and inactive unless an `action.clamp` address is supplied.
 - `LastFridayOfMonthCadence` as it stands — the August 2026 cadence review covers it under its earlier name, `FridayEndOfMonthCadence`. The `FIRST_BOUNDARY` guard and the wider `unchecked` block were added afterwards.
 - `TenorVaultRouterAdapter` — added after the security reviews in `audits/` and the formal verification report in `certora/README.md`; its properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§7, Vault Adapter).
+- `VaultAuthorizationAdapter` — added after the security reviews in `audits/` and the formal verification report in `certora/README.md`; its properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§7, Vault Authorization Adapter).
 - `TenorAdapterV2.executeWithParFill` and the router's `_fillAtPar` step — added after the security reviews in `audits/`; their properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§7, ROUTER-15).
 
 `MidnightWithdrawableCallback` and the `MarketMakingPolicyAdapter` contracts are covered by the November 2026 review. `MidnightWithdrawableCallback` was added after the formal verification report in `certora/README.md`; its properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§4l).

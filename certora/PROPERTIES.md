@@ -16,6 +16,7 @@
 - `MidnightWithdrawableCallback` — standing par BUY offer over a market's withdrawable (offer maker, ratifier and callback in one contract)
 - `TenorRouter.sol` — batch execution
 - `TenorVaultRouterAdapter.sol` — TenorRouter batches for a Vault V2, with its MidnightAdapter as the taker
+- `VaultAuthorizationAdapter.sol` — ratification of a Vault V2 MidnightAdapter's offer roots, on behalf of the bundle initiator
 - `MidnightLib.sol` — view helpers for clamp health checks
 - Clamp contracts (`src/router/clamps/`)
 - `DelayedLiquidationGate.sol`, `VaultV2AllowlistGate.sol`, `MidnightAllowlistGate.sol`
@@ -384,6 +385,15 @@ Added after the formal verification; not formally verified. Covered by unit test
 | VRA-1 | **Allocator gate** | `vaultExecute` and `vaultExecuteAndConsume` are Bundler3-only and revert `NotAllocator` unless the Bundler3 initiator is an allocator of the MidnightAdapter's parent vault. The vault checked is pinned for the batch: the par withdrawal deallocates from that same vault. The inherited `execute` reverts `MidnightAdapterRequired`. |
 | VRA-2 | **No token custody** | The adapter never holds loan tokens: the MidnightAdapter is the taker, payer and receiver of every take (`takerCallback`, `receiverIfTakerIsSeller` and `feeAdjuster` must be zero), and the par withdrawal goes from Midnight to the vault through `vault.deallocate`. |
 | VRA-3 | **Par withdrawal bounded** | On a sell batch only, the units withdrawn at par are `<= min(credit, withdrawable, maxFill)`, where `credit` is the MidnightAdapter's up-to-date credit and `withdrawable` the market's. They count toward the fill, the price bounds, the totals and the consumed counter. |
+
+### Vault Authorization Adapter (src/bundler/VaultAuthorizationAdapter.sol)
+
+Added after the formal verification; not formally verified. Covered by unit tests against a real VaultV2, MidnightAdapter and both MidnightAdapter ratifiers.
+
+| ID | Property | Description |
+|----|----------|-------------|
+| VAA-1 | **`onBehalf` pinned to the initiator** | `midnightAdapterRatifierSetIsRootRatified` is Bundler3-only and always passes the Bundler3 initiator as `onBehalf`. The ratifier then requires the initiator to be an allocator of the MidnightAdapter's parent vault, or a sentinel when unratifying, and to have authorized this adapter on Morpho Midnight. |
+| VAA-2 | **No custody, no state** | The adapter holds no tokens, stores nothing and makes one external call per action. |
 
 ---
 
