@@ -264,15 +264,16 @@ Tenor supports the same token set as Morpho Midnight: standard ERC-20s only. Tok
 
 ## Audit Scope
 
-The following were **outside the formal scope** of the security audits:
+Each report in [`audits/`](audits) lists the files and the commit it covers. The following are **outside the formal scope** of the security audits:
 
-- The clamp contracts in `src/router/clamps/` — optional, opt-in per action and inactive unless an `action.clamp` address is supplied.
-- `MidnightWithdrawableCallback` — added after the security reviews in `audits/` and the formal verification report in `certora/README.md`; its properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§4l).
+- `MidnightWithdrawableClamp` — added after the July 2026 reviews, which cover the other clamps in `src/router/clamps/`. Clamps are optional, opt-in per action and inactive unless an `action.clamp` address is supplied.
+- `LastFridayOfMonthCadence` as it stands — the August 2026 cadence review covers it under its earlier name, `FridayEndOfMonthCadence`. The `FIRST_BOUNDARY` guard and the wider `unchecked` block were added afterwards.
 - `TenorVaultRouterAdapter` — added after the security reviews in `audits/` and the formal verification report in `certora/README.md`; its properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§7, Vault Adapter).
 - `TenorAdapter.executeWithParFill` and the router's `_fillAtPar` step — added after the security reviews in `audits/`; their properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§7, ROUTER-15).
-- `CallbackFeeAdjuster` — fees are disabled at launch (`feeAdjuster` is pinned to `address(0)`) and this contract is not instantiated by any deployment.
 
-`TakeMathLib` is shared routing math used on the core take path and was reviewed in scope.
+`MidnightWithdrawableCallback` and the `MarketMakingPolicyAdapter` contracts are covered by the November 2026 review. `MidnightWithdrawableCallback` was added after the formal verification report in `certora/README.md`; its properties are tracked in [`certora/PROPERTIES.md`](certora/PROPERTIES.md) (§4l).
+
+`CallbackFeeAdjuster` and `TakeMathLib` were reviewed in scope. Fees are disabled at launch.
 
 ## Dependencies
 
