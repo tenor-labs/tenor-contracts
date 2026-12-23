@@ -18,7 +18,6 @@ interface IMidnightAdapterCurveRatifier is IRatifier {
     event CurveCleared(address indexed adapter, bytes32 indexed tenorMarketId, address indexed onBehalf);
     event FundingSourceSet(address indexed adapter, address indexed onBehalf, bytes callbackData, bool allowed);
     event CadenceSet(address indexed adapter, address indexed onBehalf, address cadence);
-    event AllowsRollingSet(address indexed adapter, address indexed onBehalf, bool allowed);
 
     error Unauthorized();
     error EmptyCurve();
@@ -61,11 +60,9 @@ interface IMidnightAdapterCurveRatifier is IRatifier {
     function curveLength(address adapter, bytes32 tenorMarketId) external view returns (uint256);
 
     /// @notice Whether BUY offers of `adapter` may use the callback data hashing to `callbackDataHash`.
+    /// @dev Funding from the adapter's own matured markets, `abi.encode(adapter, abi.encode(maturedMarket))`, is always
+    /// allowed and needs no entry.
     function isFundingSource(address adapter, bytes32 callbackDataHash) external view returns (bool);
-
-    /// @notice Whether BUY offers of `adapter` may be funded by its own withdrawable credit in a matured market, with
-    /// callbackData `abi.encode(adapter, abi.encode(maturedMarket))`.
-    function allowsRolling(address adapter) external view returns (bool);
 
     /// @notice Returns the IRenewalCadence whose points are the only maturities `adapter` buys at. Zero disables buys.
     function cadence(address adapter) external view returns (address);
@@ -89,10 +86,6 @@ interface IMidnightAdapterCurveRatifier is IRatifier {
     /// @notice Allows or disallows `callbackData` as a funding source of `adapter`'s BUY offers. `onBehalf` must be an
     /// allocator, or a sentinel when disallowing.
     function setIsFundingSource(address adapter, bytes calldata callbackData, bool allowed, address onBehalf) external;
-
-    /// @notice Allows or disallows funding `adapter`'s BUY offers from its own matured markets. `onBehalf` must be an
-    /// allocator, or a sentinel when disallowing.
-    function setAllowsRolling(address adapter, bool allowed, address onBehalf) external;
 
     /// @notice Returns the minimum net rate per second at which this contract ratifies `adapter`'s buys in `market`
     /// now.

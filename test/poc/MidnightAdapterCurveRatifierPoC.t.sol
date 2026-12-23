@@ -251,14 +251,12 @@ contract MidnightAdapterCurveRatifierPoC is MidnightAdapterCurveRatifierIntegrat
         console2.log("gain realized at once (1e-18)      ", gain);
         assertGt(gain, rolledEarly / 200, "an early roll realizes more than 0.5% of its size");
 
-        // 2. From maturity on, with only the rolling flag.
+        // 2. From maturity on, with no whitelist entry.
         vm.prank(allocator);
         ratifier.setIsFundingSource(address(adapter), roll.callbackData, false, allocator);
         vm.warp(from.maturity);
         vm.prank(borrower);
         midnight.repay(from, 60_000e18, borrower, address(0), "");
-        vm.prank(allocator);
-        ratifier.setAllowsRolling(address(adapter), true, allocator);
 
         roll = _buyOffer(next, _buyTick(next));
         assetsBefore = adapter.realAssets() + loanToken.balanceOf(address(vault));

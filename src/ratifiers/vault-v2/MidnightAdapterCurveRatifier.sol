@@ -24,8 +24,8 @@ import {AdapterMarketData, IMidnightAdapterMinimal, IVaultV2Roles} from "./inter
 /// curve also allowlists the market's loan token, collateral params, rcfThreshold and gates. The ID excludes maturity.
 ///
 /// ROLES
-/// @dev Roles are read from the adapter's parent vault. Allocators set curves, funding sources, rolling and the
-/// cadence. Sentinels can only clear curves, disallow funding sources and rolling, and unset the cadence.
+/// @dev Roles are read from the adapter's parent vault. Allocators set curves, funding sources and the cadence.
+/// Sentinels can only clear curves, disallow funding sources and unset the cadence.
 /// @dev The caller must be `onBehalf` or be authorized by it on the adapter's Midnight.
 /// @dev Settings made by an allocator survive the removal of that allocator, until changed.
 ///
@@ -34,7 +34,7 @@ import {AdapterMarketData, IMidnightAdapterMinimal, IVaultV2Roles} from "./inter
 /// no signature and no nonce.
 /// @dev There is no fill budget, so a vault that rolls from maturity to maturity needs no upkeep. Buys are bounded by
 /// the vault's and adapter's caps, and sells by the adapter's credit. Sentinels stop fills by clearing curves,
-/// unsetting the cadence, disallowing funding sources and rolling, removing this sub-ratifier, or lowering caps.
+/// unsetting the cadence, disallowing funding sources, removing this sub-ratifier, or lowering caps.
 /// @dev Offer groups must start with CURVE_GROUP_HEADER: the "tenor" domain prefix with a version byte of its own, as
 /// in MigrationRatifier. Curve fills then never consume the groups of the adapter's other offers. The low 208 bits are
 /// free, so `consumed` bounds nothing here: a taker can use a fresh group per offer.
@@ -56,12 +56,13 @@ import {AdapterMarketData, IMidnightAdapterMinimal, IVaultV2Roles} from "./inter
 /// FUNDING
 /// @dev The adapter funds a buy from the source in the offer's callbackData, (fundingAdapter, fundingData): idle assets
 /// for address(0), another adapter of the vault, or one of its own markets for the adapter itself. Takers write the
-/// offer, so the source must be allowed: an exact callbackData an allocator allowed, or, when rolling is allowed,
-/// (adapter, abi.encode(market)) for any matured market.
+/// offer, so the source must be allowed: an exact callbackData an allocator allowed, or (adapter, abi.encode(market))
+/// for any matured market of the adapter, which is always allowed.
 /// @dev Rolling: the adapter withdraws the buyer assets from the matured market inside onBuy, as itself, so matured
-/// credit funds the next term without an allocator. The take reverts if the market has too little withdrawable, or
-/// is force-removed or liquidation-locked. Unmatured markets are excluded: credit repaid early is valued below par
-/// until maturity, so withdrawing it at par would realize a gain at once (see SELL GUARDRAILS).
+/// credit funds the next term without an allocator. It moves the vault's assets as the same buy funded from idle
+/// assets does, so it needs no opt-in. The take reverts if the market has too little withdrawable, or is
+/// force-removed or liquidation-locked. Unmatured markets need an exact allowed entry: credit repaid early is valued
+/// below par until maturity, so withdrawing it at par would realize a gain at once (see SELL GUARDRAILS).
 /// @dev Each take has one funding source. A route over several sources is several takes of offers that differ only
 /// in callbackData.
 /// @dev Malformed callbackData makes the decoding revert without an error.
@@ -133,9 +134,6 @@ contract MidnightAdapterCurveRatifier is IMidnightAdapterCurveRatifier {
     mapping(address adapter => mapping(bytes32 callbackDataHash => bool)) public isFundingSource;
 
     /// @inheritdoc IMidnightAdapterCurveRatifier
-    mapping(address adapter => bool) public allowsRolling;
-
-    /// @inheritdoc IMidnightAdapterCurveRatifier
     mapping(address adapter => address) public cadence;
 
     /* SETTERS */
@@ -181,13 +179,6 @@ contract MidnightAdapterCurveRatifier is IMidnightAdapterCurveRatifier {
         _authorize(adapter, onBehalf, !allowed);
         isFundingSource[adapter][keccak256(callbackData)] = allowed;
         emit FundingSourceSet(adapter, onBehalf, callbackData, allowed);
-    }
-
-    /// @inheritdoc IMidnightAdapterCurveRatifier
-    function setAllowsRolling(address adapter, bool allowed, address onBehalf) external {
-        _authorize(adapter, onBehalf, !allowed);
-        allowsRolling[adapter] = allowed;
-        emit AllowsRollingSet(adapter, onBehalf, allowed);
     }
 
     /* RATIFICATION */
@@ -256,7 +247,6 @@ contract MidnightAdapterCurveRatifier is IMidnightAdapterCurveRatifier {
     /// @dev Reverts unless `callbackData` is an allowed funding source of `adapter`'s buys. See FUNDING.
     function _checkFunding(address adapter, bytes memory callbackData) internal view {
         if (isFundingSource[adapter][keccak256(callbackData)]) return;
-        if (!allowsRolling[adapter]) revert UnauthorizedFundingSource();
         (address fundingAdapter, bytes memory fundingData) = abi.decode(callbackData, (address, bytes));
         if (fundingAdapter != adapter) revert UnauthorizedFundingSource();
         if (abi.decode(fundingData, (Market)).maturity > block.timestamp) revert FundingMarketNotMatured();

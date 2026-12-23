@@ -317,26 +317,6 @@ contract MidnightAdapterCurveRatifierTest is Test {
         assertFalse(ratifier.isFundingSource(address(adapter), keccak256(other)));
     }
 
-    function testSetAllowsRolling() public {
-        vm.prank(sentinel);
-        vm.expectRevert(IMidnightAdapterCurveRatifier.Unauthorized.selector);
-        ratifier.setAllowsRolling(address(adapter), true, sentinel);
-
-        vm.prank(stranger);
-        vm.expectRevert(IMidnightAdapterCurveRatifier.Unauthorized.selector);
-        ratifier.setAllowsRolling(address(adapter), true, stranger);
-
-        vm.expectEmit(address(ratifier));
-        emit IMidnightAdapterCurveRatifier.AllowsRollingSet(address(adapter), allocator, true);
-        vm.prank(allocator);
-        ratifier.setAllowsRolling(address(adapter), true, allocator);
-        assertTrue(ratifier.allowsRolling(address(adapter)));
-
-        vm.prank(sentinel);
-        ratifier.setAllowsRolling(address(adapter), false, sentinel);
-        assertFalse(ratifier.allowsRolling(address(adapter)));
-    }
-
     /* FUNDING */
 
     function _maturedMarket(uint256 age) internal view returns (Market memory market) {
@@ -355,20 +335,18 @@ contract MidnightAdapterCurveRatifierTest is Test {
         offer.callbackData = callbackData;
     }
 
-    function testRollingRequiresTheFlag() public {
-        Offer memory offer = _buyAtBound(_rollFunding(address(adapter), _maturedMarket(1 days)));
-        vm.expectRevert(IMidnightAdapterCurveRatifier.UnauthorizedFundingSource.selector);
-        _ratify(offer);
+    function testRollingFromMaturedMarketAlwaysAllowed() public {
+        bytes memory roll = _rollFunding(address(adapter), _maturedMarket(1 days));
+        assertFalse(ratifier.isFundingSource(address(adapter), keccak256(roll)));
+        assertEq(_ratify(_buyAtBound(roll)), CALLBACK_SUCCESS);
 
-        vm.prank(allocator);
-        ratifier.setAllowsRolling(address(adapter), true, allocator);
-        assertEq(_ratify(offer), CALLBACK_SUCCESS);
+        // Removing every allowed entry leaves rolling on.
+        vm.prank(sentinel);
+        ratifier.setIsFundingSource(address(adapter), idleFunding, false, sentinel);
+        assertEq(_ratify(_buyAtBound(roll)), CALLBACK_SUCCESS);
     }
 
-    function testRollingFromAnyMaturedMarket() public {
-        vm.prank(allocator);
-        ratifier.setAllowsRolling(address(adapter), true, allocator);
-
+    function testRollingFromAnyMaturedMarket() public view {
         // Matured exactly now, as Midnight counts it.
         assertEq(_ratify(_buyAtBound(_rollFunding(address(adapter), _maturedMarket(0)))), CALLBACK_SUCCESS);
 
@@ -380,9 +358,6 @@ contract MidnightAdapterCurveRatifierTest is Test {
     }
 
     function testRollingRejections() public {
-        vm.prank(allocator);
-        ratifier.setAllowsRolling(address(adapter), true, allocator);
-
         // Not matured: early repayments are valued below par until maturity.
         Offer memory offer = _buyAtBound(_rollFunding(address(adapter), _market(1)));
         vm.expectRevert(IMidnightAdapterCurveRatifier.FundingMarketNotMatured.selector);
@@ -407,19 +382,18 @@ contract MidnightAdapterCurveRatifierTest is Test {
         _ratify(offer);
     }
 
-    function testRollingDoesNotAffectAllowedSources() public {
-        vm.prank(allocator);
-        ratifier.setAllowsRolling(address(adapter), true, allocator);
-        assertEq(_ratify(_buyAtBound(idleFunding)), CALLBACK_SUCCESS);
-
-        // An exact allowed entry for an unmatured market works regardless of the flag.
+    function testAllowedEntryCoversUnmaturedMarket() public {
+        // Early repayments need an exact allowed entry, which a sentinel can remove.
         bytes memory pinned = _rollFunding(address(adapter), _market(1));
         vm.prank(allocator);
         ratifier.setIsFundingSource(address(adapter), pinned, true, allocator);
-        vm.prank(sentinel);
-        ratifier.setAllowsRolling(address(adapter), false, sentinel);
         assertEq(_ratify(_buyAtBound(pinned)), CALLBACK_SUCCESS);
-        assertEq(_ratify(_buyAtBound(idleFunding)), CALLBACK_SUCCESS);
+
+        vm.prank(sentinel);
+        ratifier.setIsFundingSource(address(adapter), pinned, false, sentinel);
+        Offer memory offer = _buyAtBound(pinned);
+        vm.expectRevert(IMidnightAdapterCurveRatifier.FundingMarketNotMatured.selector);
+        _ratify(offer);
     }
 
     /* BUY */

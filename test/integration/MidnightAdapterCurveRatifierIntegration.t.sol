@@ -777,13 +777,8 @@ contract MidnightAdapterCurveRatifierIntegrationTest is Test {
         bytes memory selfFunding = abi.encode(address(adapter), abi.encode(market));
         Offer memory offer = _buyOffer(other, _buyTick(other));
         offer.callbackData = selfFunding;
-        _expectBuyRevert(
-            offer, 50_000e18, abi.encodeWithSelector(IMidnightAdapterCurveRatifier.UnauthorizedFundingSource.selector)
-        );
 
         // Rolling only covers matured markets: early repayments need an exact allowed entry.
-        vm.prank(allocator);
-        ratifier.setAllowsRolling(address(adapter), true, allocator);
         _expectBuyRevert(
             offer, 50_000e18, abi.encodeWithSelector(IMidnightAdapterCurveRatifier.FundingMarketNotMatured.selector)
         );
@@ -816,14 +811,9 @@ contract MidnightAdapterCurveRatifierIntegrationTest is Test {
         vm.stopPrank();
 
         Offer memory roll = _buyOffer(next, _buyTick(next));
+        // Always allowed: no entry names the matured market.
         roll.callbackData = abi.encode(address(adapter), abi.encode(matured));
-        _expectBuyRevert(
-            roll, 50_000e18, abi.encodeWithSelector(IMidnightAdapterCurveRatifier.UnauthorizedFundingSource.selector)
-        );
-
-        // Set once. No entry names the matured market.
-        vm.prank(allocator);
-        ratifier.setAllowsRolling(address(adapter), true, allocator);
+        assertFalse(ratifier.isFundingSource(address(adapter), keccak256(roll.callbackData)));
 
         // 1. A buy funded entirely from the matured market.
         uint256 idle = loanToken.balanceOf(address(vault));
