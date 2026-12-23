@@ -3,7 +3,7 @@ pragma solidity ^0.8.0;
 
 import {MidnightBorrowRenewalAdapter} from "../../src/bundler/MidnightBorrowRenewalAdapter.sol";
 import {MidnightLendRenewalAdapter} from "../../src/bundler/MidnightLendRenewalAdapter.sol";
-import {TenorAdapter} from "../../src/bundler/TenorAdapter.sol";
+import {TenorAdapterV2} from "../../src/bundler/TenorAdapterV2.sol";
 import {ExecuteParams, FillAxis, Action, MidnightTakeData} from "../../src/router/TenorRouter.sol";
 import {Midnight} from "@midnight/Midnight.sol";
 import {IBundler3, Call} from "@bundler3/interfaces/IBundler3.sol";
@@ -48,9 +48,9 @@ struct LendRoll {
 
 /// @title MidnightRenewalAdapterTestBase
 /// @notice Real Midnight + Bundler3 fixture for `MidnightRenewalAdapter`.
-/// @dev Borrow rolls run as production bundles do: `TenorAdapter.midnightFlashLoan` funds the exit, the reentered
+/// @dev Borrow rolls run as production bundles do: `TenorAdapterV2.midnightFlashLoan` funds the exit, the reentered
 ///      bundle moves the loan into the renewal adapter, calls `midnightRenew`, and sweeps the adapter back to
-///      `TenorAdapter` for the flash-loan repayment. Every successful call can therefore assert that both adapters
+///      `TenorAdapterV2` for the flash-loan repayment. Every successful call can therefore assert that both adapters
 ///      end empty.
 /// @dev Actors:
 ///      - `borrower` owes `BORROW_DEBT` on `source` to `srcLender`, collateralized with `col0` and `col1`.
@@ -66,7 +66,7 @@ abstract contract MidnightRenewalAdapterTestBase is Fixtures {
     /// @dev The borrow renewal adapter.
     MidnightBorrowRenewalAdapter internal adapter;
     MidnightLendRenewalAdapter internal lendAdapter;
-    TenorAdapter internal tenorAdapter;
+    TenorAdapterV2 internal tenorAdapter;
     Midnight internal midnight;
     IBundler3 internal bundler3;
     EcrecoverRatifier internal ratifier;
@@ -139,7 +139,7 @@ abstract contract MidnightRenewalAdapterTestBase is Fixtures {
         bundler3 = deployBundler3();
         adapter = new MidnightBorrowRenewalAdapter(address(bundler3), address(midnight));
         lendAdapter = new MidnightLendRenewalAdapter(address(bundler3), address(midnight));
-        tenorAdapter = new TenorAdapter(address(bundler3), address(midnight), makeAddr("MigrationRatifier"));
+        tenorAdapter = new TenorAdapterV2(address(bundler3), address(midnight), makeAddr("MigrationRatifier"));
 
         loanToken = new MockERC20("Loan", "LOAN", 18);
         otherLoanToken = new MockERC20("Other loan", "LOAN2", 18);
@@ -433,7 +433,7 @@ abstract contract MidnightRenewalAdapterTestBase is Fixtures {
         return units + units / 100 + 1;
     }
 
-    /// @dev TenorAdapter.midnightFlashLoan -> reenter [fund renewal adapter, midnightRenew, sweep back].
+    /// @dev TenorAdapterV2.midnightFlashLoan -> reenter [fund renewal adapter, midnightRenew, sweep back].
     function _borrowBundle(BorrowRoll memory r) internal view returns (Call[] memory calls) {
         uint256 flash = _flashAmount(r);
         Call[] memory inner = new Call[](3);
@@ -597,7 +597,7 @@ abstract contract MidnightRenewalAdapterTestBase is Fixtures {
         return uint256(midnight.debt(id, user)).mulDivDown(WAD, value);
     }
 
-    /// @dev The adapter (and the TenorAdapter that funded it) end every successful bundle empty: no loan token, no
+    /// @dev The adapter (and the TenorAdapterV2 that funded it) end every successful bundle empty: no loan token, no
     ///      collateral, no position on either market.
     function _assertAdaptersEmpty(Market memory src, Market memory tgt) internal view {
         address[3] memory holders = [address(adapter), address(lendAdapter), address(tenorAdapter)];
