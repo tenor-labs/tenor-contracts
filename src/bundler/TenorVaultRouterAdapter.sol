@@ -25,7 +25,6 @@ contract TenorVaultRouterAdapter is TenorRouter, CoreAdapter, ITenorVaultRouterA
     constructor(address bundler3, address morphoMidnight) CoreAdapter(bundler3) TenorRouter(morphoMidnight) {}
 
     modifier withMidnightAdapter(address midnightAdapter) {
-        if (_midnightAdapter != address(0)) revert NestedExecution();
         address vault = IVaultV2MidnightAdapter(midnightAdapter).parentVault();
         if (!IVaultV2(vault).isAllocator(initiator())) revert NotAllocator();
         _midnightAdapter = midnightAdapter;

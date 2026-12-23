@@ -16,9 +16,6 @@ interface ITenorVaultRouterAdapter is ITenorRouter {
     /// @notice The Bundler3 initiator is not an allocator of the MidnightAdapter's parent vault.
     error NotAllocator();
 
-    /// @notice A batch started while another batch of this adapter was running.
-    error NestedExecution();
-
     /// @notice `execute` was called; vault batches go through `vaultExecute`.
     error MidnightAdapterRequired();
 
