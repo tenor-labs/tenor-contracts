@@ -2,7 +2,7 @@
 pragma solidity ^0.8.0;
 
 import {Test} from "forge-std/Test.sol";
-import {TenorAdapter} from "../../src/bundler/TenorAdapter.sol";
+import {TenorAdapterV2} from "../../src/bundler/TenorAdapterV2.sol";
 import {TenorRouterAdapterBase} from "../../src/bundler/TenorRouterAdapterBase.sol";
 import {TenorRouter, ExecuteParams, FillAxis, Action, MidnightTakeData} from "../../src/router/TenorRouter.sol";
 import {ITenorRouter} from "../../src/router/interfaces/ITenorRouter.sol";
@@ -42,7 +42,7 @@ contract MockOracleForSentinel {
 ///         balance), unsupported fillIndex, zero-balance semantics, and the caller-vs-taker
 ///         authorization guard for sentinel use.
 contract TakeRouterAdapterSentinelTest is Fixtures {
-    TenorAdapter internal adapter;
+    TenorAdapterV2 internal adapter;
     Midnight internal midnight;
     IBundler3 internal bundler3;
 
@@ -80,7 +80,7 @@ contract TakeRouterAdapterSentinelTest is Fixtures {
 
         bundler3 = deployBundler3();
         MockOnBehalfForSentinel mockRenewalOnBehalf = new MockOnBehalfForSentinel();
-        adapter = new TenorAdapter(address(bundler3), address(midnight), makeAddr("Ratifier"));
+        adapter = new TenorAdapterV2(address(bundler3), address(midnight), makeAddr("Ratifier"));
 
         MockOracleForSentinel oracle = new MockOracleForSentinel(1e36);
 

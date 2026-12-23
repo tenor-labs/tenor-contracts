@@ -5,8 +5,11 @@ pragma solidity 0.8.34;
 import {CoreAdapter} from "@bundler3/adapters/CoreAdapter.sol";
 import {TenorRouter, ExecuteParams, Action} from "../router/TenorRouter.sol";
 import {RouterLib} from "../libraries/RouterLib.sol";
+import {Market} from "@midnight/interfaces/IMidnight.sol";
 import {IdLib} from "@midnight/libraries/IdLib.sol";
+import {UtilsLib} from "@midnight/libraries/UtilsLib.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ITenorRouter} from "../router/interfaces/ITenorRouter.sol";
 import {ITenorRouterAdapter} from "./interfaces/ITenorRouterAdapter.sol";
 
@@ -27,7 +30,18 @@ abstract contract TenorRouterAdapterBase is TenorRouter, CoreAdapter, ITenorRout
         onlyBundler3
         returns (uint256, uint256, uint256)
     {
-        (uint256[3] memory totals,) = _executeResolvingSentinels(params, actions);
+        (uint256[3] memory totals,) = _executeResolvingSentinels(params, actions, _initiator());
+        return (totals[0], totals[1], totals[2]);
+    }
+
+    /// @inheritdoc ITenorRouterAdapter
+    function executeWithParFill(ExecuteParams calldata params, Action[] calldata actions, address parReceiver)
+        external
+        override
+        onlyBundler3
+        returns (uint256, uint256, uint256)
+    {
+        (uint256[3] memory totals,) = _executeResolvingSentinels(params, actions, parReceiver);
         return (totals[0], totals[1], totals[2]);
     }
 
@@ -40,7 +54,7 @@ abstract contract TenorRouterAdapterBase is TenorRouter, CoreAdapter, ITenorRout
     ) external override onlyBundler3 returns (uint256, uint256, uint256) {
         address initiator = _initiator();
 
-        (uint256[3] memory totals, uint256[3] memory rawTotals) = _executeResolvingSentinels(params, actions);
+        (uint256[3] memory totals, uint256[3] memory rawTotals) = _executeResolvingSentinels(params, actions, initiator);
 
         uint8 fillIndex = _fillIndex(params.fillAxis, actions, initiator);
         uint256 newConsumed = _MORPHO_MIDNIGHT.consumed(initiator, consumeGroup) + rawTotals[fillIndex];
@@ -51,7 +65,7 @@ abstract contract TenorRouterAdapterBase is TenorRouter, CoreAdapter, ITenorRout
         return (totals[0], totals[1], totals[2]);
     }
 
-    function _executeResolvingSentinels(ExecuteParams calldata params, Action[] calldata actions)
+    function _executeResolvingSentinels(ExecuteParams calldata params, Action[] calldata actions, address parReceiver)
         internal
         returns (uint256[3] memory totals, uint256[3] memory rawTotals)
     {
@@ -67,7 +81,31 @@ abstract contract TenorRouterAdapterBase is TenorRouter, CoreAdapter, ITenorRout
             if (minFill == type(uint256).max) minFill = resolved;
         }
 
-        return _execute(params, actions, maxFill, minFill);
+        // Literal arguments here or in the entry points make the compiler clone `_execute`, past EIP-170.
+        bool fillAtPar = msg.sig == ITenorRouterAdapter.executeWithParFill.selector;
+        return _execute(params, actions, maxFill, minFill, fillAtPar, parReceiver);
+    }
+
+    /// @dev Repays the initiator's debt from this adapter's loan token balance on a buy batch, withdraws its credit to
+    /// `receiver` on a sell batch.
+    function _fillAtPar(
+        Market calldata market,
+        bytes32 id,
+        address initiator,
+        bool initiatorIsBuyer,
+        uint256 maxUnits,
+        address receiver
+    ) internal override returns (uint256 units) {
+        if (initiatorIsBuyer) {
+            units = UtilsLib.min(maxUnits, _MORPHO_MIDNIGHT.debt(id, initiator));
+            if (units == 0) return 0;
+            SafeERC20.forceApprove(IERC20(market.loanToken), address(_MORPHO_MIDNIGHT), type(uint256).max);
+            _MORPHO_MIDNIGHT.repay(market, units, initiator, address(0), "");
+        } else {
+            units = _capWithdrawUnits(market, id, initiator, maxUnits);
+            if (units == 0) return 0;
+            _MORPHO_MIDNIGHT.withdraw(market, units, initiator, receiver);
+        }
     }
 
     /// @dev `FILL_UNITS` resolves to the initiator's debt (buyer-side) or credit (seller-side); side-aware so the
