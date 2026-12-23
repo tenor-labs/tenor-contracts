@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.0;
 
-import {MidnightRenewalAdapter} from "../../src/bundler/MidnightRenewalAdapter.sol";
+import {MidnightBorrowRenewalAdapter} from "../../src/bundler/MidnightBorrowRenewalAdapter.sol";
+import {MidnightLendRenewalAdapter} from "../../src/bundler/MidnightLendRenewalAdapter.sol";
 import {TenorAdapter} from "../../src/bundler/TenorAdapter.sol";
 import {ExecuteParams, FillAxis, Action, MidnightTakeData} from "../../src/router/TenorRouter.sol";
 import {Midnight} from "@midnight/Midnight.sol";
@@ -62,7 +63,9 @@ struct LendRoll {
 abstract contract MidnightRenewalAdapterTestBase is Fixtures {
     using UtilsLib for uint256;
 
-    MidnightRenewalAdapter internal adapter;
+    /// @dev The borrow renewal adapter.
+    MidnightBorrowRenewalAdapter internal adapter;
+    MidnightLendRenewalAdapter internal lendAdapter;
     TenorAdapter internal tenorAdapter;
     Midnight internal midnight;
     IBundler3 internal bundler3;
@@ -134,7 +137,8 @@ abstract contract MidnightRenewalAdapterTestBase is Fixtures {
         midnight.setFeeClaimer(address(this));
         ratifier = new EcrecoverRatifier(address(midnight));
         bundler3 = deployBundler3();
-        adapter = new MidnightRenewalAdapter(address(bundler3), address(midnight));
+        adapter = new MidnightBorrowRenewalAdapter(address(bundler3), address(midnight));
+        lendAdapter = new MidnightLendRenewalAdapter(address(bundler3), address(midnight));
         tenorAdapter = new TenorAdapter(address(bundler3), address(midnight), makeAddr("MigrationRatifier"));
 
         loanToken = new MockERC20("Loan", "LOAN", 18);
@@ -163,7 +167,7 @@ abstract contract MidnightRenewalAdapterTestBase is Fixtures {
         vm.prank(borrower);
         midnight.setIsAuthorized(address(adapter), true, borrower);
         vm.prank(lender);
-        midnight.setIsAuthorized(address(adapter), true, lender);
+        midnight.setIsAuthorized(address(lendAdapter), true, lender);
 
         // Flash-loan liquidity for the borrow-side bundles. Midnight's accounting ignores raw balances.
         loanToken.mint(address(midnight), 10_000_000e18);
@@ -273,9 +277,11 @@ abstract contract MidnightRenewalAdapterTestBase is Fixtures {
         return abi.encode(Signature({v: v, r: r, s: s}), root, uint256(0), new bytes32[](0));
     }
 
-    /// @dev Taker-side receiver is the adapter for BUY offers (the taker sells) and must be zero for SELL offers.
+    /// @dev Taker-side receiver is the rolling adapter for BUY offers (the taker sells) and must be zero for SELL
+    ///      offers. `srcBuyer`'s offers are the lend side's exit liquidity; every other BUY offer is a borrow entry.
     function _action(Offer memory offer, uint256 makerSK) internal view returns (Action memory) {
-        return _action(offer, makerSK, offer.buy ? address(adapter) : address(0));
+        address receiver = offer.maker == srcBuyer ? address(lendAdapter) : address(adapter);
+        return _action(offer, makerSK, offer.buy ? receiver : address(0));
     }
 
     function _action(Offer memory offer, uint256 makerSK, address receiverIfTakerIsSeller)
@@ -405,7 +411,7 @@ abstract contract MidnightRenewalAdapterTestBase is Fixtures {
 
     function _renewLendCall(LendRoll memory r) internal view returns (bytes memory) {
         return abi.encodeCall(
-            adapter.midnightRenewLend,
+            lendAdapter.midnightRenewLend,
             (
                 r.source,
                 r.withdrawUnits,
@@ -459,7 +465,7 @@ abstract contract MidnightRenewalAdapterTestBase is Fixtures {
 
     function _lendBundle(LendRoll memory r) internal view returns (Call[] memory calls) {
         calls = new Call[](1);
-        calls[0] = _call(address(adapter), _renewLendCall(r));
+        calls[0] = _call(address(lendAdapter), _renewLendCall(r));
     }
 
     function _renew(BorrowRoll memory r) internal {
@@ -594,7 +600,7 @@ abstract contract MidnightRenewalAdapterTestBase is Fixtures {
     /// @dev The adapter (and the TenorAdapter that funded it) end every successful bundle empty: no loan token, no
     ///      collateral, no position on either market.
     function _assertAdaptersEmpty(Market memory src, Market memory tgt) internal view {
-        address[2] memory holders = [address(adapter), address(tenorAdapter)];
+        address[3] memory holders = [address(adapter), address(lendAdapter), address(tenorAdapter)];
         for (uint256 h; h < holders.length; h++) {
             assertEq(loanToken.balanceOf(holders[h]), 0, "adapter holds loan token");
             assertEq(col0.balanceOf(holders[h]), 0, "adapter holds col0");
@@ -603,10 +609,12 @@ abstract contract MidnightRenewalAdapterTestBase is Fixtures {
         Market[2] memory markets = [src, tgt];
         for (uint256 i; i < markets.length; i++) {
             bytes32 id = IdLib.toId(markets[i]);
-            assertEq(midnight.debt(id, address(adapter)), 0, "adapter has debt");
-            assertEq(midnight.credit(id, address(adapter)), 0, "adapter has credit");
-            for (uint256 c; c < markets[i].collateralParams.length; c++) {
-                assertEq(midnight.collateral(id, address(adapter), c), 0, "adapter has collateral");
+            for (uint256 h; h < 2; h++) {
+                assertEq(midnight.debt(id, holders[h]), 0, "adapter has debt");
+                assertEq(midnight.credit(id, holders[h]), 0, "adapter has credit");
+                for (uint256 c; c < markets[i].collateralParams.length; c++) {
+                    assertEq(midnight.collateral(id, holders[h], c), 0, "adapter has collateral");
+                }
             }
         }
     }

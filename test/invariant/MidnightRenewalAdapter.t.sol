@@ -154,18 +154,18 @@ contract RenewalHandler is MidnightRenewalAdapterTestBase {
     }
 
     function adapterEmpty() external view returns (bool) {
-        address[2] memory holders = [address(adapter), address(tenorAdapter)];
-        for (uint256 h; h < 2; h++) {
+        address[3] memory holders = [address(adapter), address(lendAdapter), address(tenorAdapter)];
+        for (uint256 h; h < 3; h++) {
             if (loanToken.balanceOf(holders[h]) != 0) return false;
             if (col0.balanceOf(holders[h]) != 0 || col1.balanceOf(holders[h]) != 0) return false;
         }
         bytes32[2] memory ids = [sourceId, targetId];
         for (uint256 i; i < 2; i++) {
-            if (midnight.debt(ids[i], address(adapter)) != 0 || midnight.credit(ids[i], address(adapter)) != 0) {
-                return false;
+            for (uint256 h; h < 2; h++) {
+                if (midnight.debt(ids[i], holders[h]) != 0 || midnight.credit(ids[i], holders[h]) != 0) return false;
+                if (midnight.collateral(ids[i], holders[h], 0) != 0) return false;
+                if (midnight.collateral(ids[i], holders[h], 1) != 0) return false;
             }
-            if (midnight.collateral(ids[i], address(adapter), 0) != 0) return false;
-            if (midnight.collateral(ids[i], address(adapter), 1) != 0) return false;
         }
         return true;
     }

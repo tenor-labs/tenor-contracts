@@ -720,4 +720,28 @@ contract MidnightRenewalAdapterBorrowTest is MidnightRenewalAdapterTestBase {
         r.borrowActions[0].feeAdjusterData = abi.encode(uint256(0.01e18), CallbackFeeAdjuster.FeeFormula.INTEREST);
         _renewExpectRevert(r, abi.encodeWithSelector(MidnightRenewalAdapterBase.LoanBalanceIncreased.selector));
     }
+
+    /* ═══════ Exit minimum fill ═══════ */
+
+    /// @dev The offer covers 50 of the 100 units the exit must close through offers: no fallback to par.
+    function test_revert_exitMinFill_offersShort() public {
+        BorrowRoll memory r = _borrowRoll(type(uint256).max, 50e18);
+        r.exitParams.minFill = 100e18;
+        _renewExpectPartialRevert(r, ITenorRouter.InsufficientFill.selector);
+    }
+
+    function test_exitMinFill_met() public {
+        BorrowRoll memory r = _borrowRoll(type(uint256).max, 100e18);
+        r.exitParams.minFill = 100e18;
+        _renew(r);
+        assertEq(midnight.debt(sourceId, borrower), 0, "source closed");
+    }
+
+    /// @dev A minimum above `repayUnits` is capped at it.
+    function test_exitMinFill_cappedAtRepayUnits() public {
+        BorrowRoll memory r = _borrowRoll(100e18, 200e18);
+        r.exitParams.minFill = type(uint256).max;
+        _renew(r);
+        assertEq(midnight.debt(sourceId, borrower), BORROW_DEBT - 100e18, "100 closed");
+    }
 }

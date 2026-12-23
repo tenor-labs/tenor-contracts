@@ -39,7 +39,7 @@ contract MidnightRenewalAdapterAccessTest is MidnightRenewalAdapterTestBase {
         LendRoll memory r = _lendRoll(type(uint256).max, 0);
         vm.prank(lender);
         vm.expectRevert(ErrorsLib.UnauthorizedSender.selector);
-        adapter.midnightRenewLend(
+        lendAdapter.midnightRenewLend(
             r.source,
             r.withdrawUnits,
             r.exitParams,
@@ -57,6 +57,15 @@ contract MidnightRenewalAdapterAccessTest is MidnightRenewalAdapterTestBase {
         vm.prank(borrower);
         vm.expectRevert(MidnightRenewalAdapterBase.ExecuteDisabled.selector);
         adapter.execute(r.exitParams, r.exitActions);
+    }
+
+    function test_revert_execute_lendAdapter() public {
+        LendRoll memory r = _lendRoll(0, 100e18);
+        Call[] memory calls = new Call[](1);
+        calls[0] = _call(address(lendAdapter), abi.encodeCall(lendAdapter.execute, (r.exitParams, r.exitActions)));
+        vm.prank(lender);
+        vm.expectRevert(MidnightRenewalAdapterBase.ExecuteDisabled.selector);
+        bundler3.multicall(calls);
     }
 
     function test_revert_execute_throughBundler3() public {
@@ -110,7 +119,7 @@ contract MidnightRenewalAdapterAccessTest is MidnightRenewalAdapterTestBase {
 
     function test_otherInitiator_lendRollsOnlyOwnCredit() public {
         vm.prank(otherLender);
-        midnight.setIsAuthorized(address(adapter), true, otherLender);
+        midnight.setIsAuthorized(address(lendAdapter), true, otherLender);
         _renewLendAs(otherLender, _lendRoll(type(uint256).max, 0));
         assertEq(_credit(source, lender), LEND_CREDIT, "lender untouched");
         assertEq(_credit(source, otherLender), OTHER_CREDIT - INITIAL_WITHDRAWABLE, "other withdrew the pool");
@@ -139,14 +148,14 @@ contract MidnightRenewalAdapterAccessTest is MidnightRenewalAdapterTestBase {
 
     function test_revert_lenderRevokedAdapter() public {
         vm.prank(lender);
-        midnight.setIsAuthorized(address(adapter), false, lender);
+        midnight.setIsAuthorized(address(lendAdapter), false, lender);
         _renewLendExpectRevert(_lendRoll(type(uint256).max, 0), abi.encodeWithSelector(IMidnight.Unauthorized.selector));
     }
 
     /// @dev Exit-only through offers, no withdrawal: the first Midnight call needing authorization is the take.
     function test_revert_lenderRevokedAdapter_offerPath() public {
         vm.prank(lender);
-        midnight.setIsAuthorized(address(adapter), false, lender);
+        midnight.setIsAuthorized(address(lendAdapter), false, lender);
         _renewLendExpectRevert(
             _lendRoll(0, 100e18),
             abi.encodeWithSelector(
@@ -209,9 +218,9 @@ contract MidnightRenewalAdapterAccessTest is MidnightRenewalAdapterTestBase {
     }
 
     function test_lendRoll_endsWithExactStartingBalance() public {
-        loanToken.mint(address(adapter), 777);
+        loanToken.mint(address(lendAdapter), 777);
         _renewLend(_lendRoll(type(uint256).max, 1_000e18));
-        assertEq(loanToken.balanceOf(address(adapter)), 777, "no excess, no shortfall");
+        assertEq(loanToken.balanceOf(address(lendAdapter)), 777, "no excess, no shortfall");
     }
 
     /// @dev Proceeds can no longer be stranded for the next initiator: a lend roll whose leg does not spend them
@@ -223,11 +232,12 @@ contract MidnightRenewalAdapterAccessTest is MidnightRenewalAdapterTestBase {
         _renewLendExpectRevert(r, abi.encodeWithSelector(MidnightRenewalAdapterBase.LoanBalanceIncreased.selector));
 
         _renewLend(_lendRoll(INITIAL_WITHDRAWABLE, 0));
-        assertEq(loanToken.balanceOf(address(adapter)), 0, "nothing left after a roll");
+        assertEq(loanToken.balanceOf(address(lendAdapter)), 0, "nothing left after a roll");
 
         Call[] memory sweep = new Call[](1);
         sweep[0] = _call(
-            address(adapter), abi.encodeCall(adapter.erc20Transfer, (address(loanToken), attacker, type(uint256).max))
+            address(lendAdapter),
+            abi.encodeCall(lendAdapter.erc20Transfer, (address(loanToken), attacker, type(uint256).max))
         );
         uint256 before = loanToken.balanceOf(attacker);
         vm.prank(attacker);
@@ -368,7 +378,10 @@ contract MidnightRenewalAdapterAccessTest is MidnightRenewalAdapterTestBase {
 
     function test_deployedSize_underEip170() public view {
         uint256 size = address(adapter).code.length;
-        console.log("MidnightRenewalAdapter runtime size", size);
+        console.log("MidnightBorrowRenewalAdapter runtime size", size);
+        assertLe(size, 24_576, "EIP-170");
+        size = address(lendAdapter).code.length;
+        console.log("MidnightLendRenewalAdapter runtime size", size);
         assertLe(size, 24_576, "EIP-170");
     }
 }

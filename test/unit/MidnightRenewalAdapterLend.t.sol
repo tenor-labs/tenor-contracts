@@ -373,7 +373,7 @@ contract MidnightRenewalAdapterLendTest is MidnightRenewalAdapterTestBase {
     function test_revert_zeroAmount_noCredit() public {
         LendRoll memory r = _lendRoll(type(uint256).max, 0);
         vm.prank(attacker);
-        midnight.setIsAuthorized(address(adapter), true, attacker);
+        midnight.setIsAuthorized(address(lendAdapter), true, attacker);
         Call[] memory calls = _lendBundle(r);
         vm.prank(attacker);
         vm.expectRevert(CallbackLib.ZeroAmount.selector);
@@ -442,7 +442,7 @@ contract MidnightRenewalAdapterLendTest is MidnightRenewalAdapterTestBase {
         _lendTo(target, lender, tgtBorrower, tgtBorrowerSK, 1_000e18);
         LendRoll memory r = _lendRoll(INITIAL_WITHDRAWABLE, 0);
         Offer memory bid = _offer(target, true, attacker, TickLib.priceToTick(0.5e18, DEFAULT_TICK_SPACING), 10_000e18);
-        r.lendActions = _one(_action(bid, attackerSK, address(adapter)));
+        r.lendActions = _one(_action(bid, attackerSK, address(lendAdapter)));
         _renewLendExpectRevert(r, abi.encodeWithSelector(MidnightRenewalAdapterBase.LoanBalanceIncreased.selector));
     }
 
@@ -465,11 +465,11 @@ contract MidnightRenewalAdapterLendTest is MidnightRenewalAdapterTestBase {
 
     /// @dev Pre-existing funds in the adapter are not counted as proceeds and not flagged: only growth reverts.
     function test_lendRoll_preExistingAdapterBalanceAllowed() public {
-        loanToken.mint(address(adapter), 1e18);
+        loanToken.mint(address(lendAdapter), 1e18);
         Snapshot memory b = _snap();
         _renewLend(_lendRoll(150e18, 0));
         assertEq(b.credit - _credit(source, lender), 150e18);
-        assertEq(loanToken.balanceOf(address(adapter)), 1e18, "balance back to its start");
+        assertEq(loanToken.balanceOf(address(lendAdapter)), 1e18, "balance back to its start");
     }
 
     /// @dev Lending into a target where the lender already has credit adds to it.
